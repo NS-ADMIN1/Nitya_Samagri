@@ -19,12 +19,41 @@ export const firebaseAdmin = admin.initializeApp({
   }),
 });
 
-logger.info("Firebase Admin initialized");
+logger.info(`Firebase Admin initialized for project "${env.FIREBASE_PROJECT_ID}"`);
+
+// A service-account email looks like name@<project-id>.iam.gserviceaccount.com.
+// If that project differs from FIREBASE_PROJECT_ID, the backend credentials
+// were mixed from two Firebase projects — flag it at startup.
+const serviceAccountProject = env.FIREBASE_CLIENT_EMAIL.match(/@([^.]+)\.iam\.gserviceaccount\.com$/)?.[1];
+if (serviceAccountProject && serviceAccountProject !== env.FIREBASE_PROJECT_ID) {
+  logger.error(
+    `Firebase config mismatch: FIREBASE_CLIENT_EMAIL belongs to project "${serviceAccountProject}" ` +
+      `but FIREBASE_PROJECT_ID is "${env.FIREBASE_PROJECT_ID}". Phone OTP logins will fail.`
+  );
+}
+
+/**
+ * Reads a few non-secret claims from an ID token WITHOUT verifying it, only
+ * so a rejected token can be explained in the logs (which Firebase project
+ * issued it, and whether the server clock disagrees with its times).
+ * Never trust these values for anything else.
+ */
+function peekTokenClaims(idToken: string): { aud?: string; iss?: string; iat?: number; exp?: number } {
+  try {
+    const payload = idToken.split(".")[1];
+    if (!payload) return {};
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return { aud: claims.aud, iss: claims.iss, iat: claims.iat, exp: claims.exp };
+  } catch {
+    return {};
+  }
+}
 
 /**
  * Verifies a Firebase phone-auth ID token (sent by the client after the
  * user completes OTP verification) and returns the verified phone number.
- * Throws AppError(401) on any invalid/expired token.
+ * Throws AppError(401) on any invalid/expired token, and logs the real
+ * Firebase reason so the cause can be found from the server logs.
  */
 export async function verifyOtpToken(idToken: string): Promise<{ phone: string; firebaseUid: string }> {
   try {
@@ -35,6 +64,30 @@ export async function verifyOtpToken(idToken: string): Promise<{ phone: string; 
     return { phone: decoded.phone_number, firebaseUid: decoded.uid };
   } catch (err) {
     if (err instanceof AppError) throw err;
+
+    const claims = peekTokenClaims(idToken);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const projectMismatch = !!claims.aud && claims.aud !== env.FIREBASE_PROJECT_ID;
+
+    logger.warn("Firebase ID token rejected", {
+      firebaseCode: (err as { code?: string })?.code,
+      firebaseMessage: (err as Error)?.message,
+      tokenProject: claims.aud,
+      backendProject: env.FIREBASE_PROJECT_ID,
+      projectMismatch,
+      // Positive = token issued "in the future" by this server's clock
+      // (server clock is behind); a large negative exp gap = really expired.
+      issuedAtMinusNowSec: claims.iat !== undefined ? claims.iat - nowSeconds : undefined,
+      expiresAtMinusNowSec: claims.exp !== undefined ? claims.exp - nowSeconds : undefined,
+    });
+
+    if (projectMismatch) {
+      logger.error(
+        `Phone OTP login blocked by config: the website's Firebase project is "${claims.aud}" but the ` +
+          `backend's FIREBASE_PROJECT_ID is "${env.FIREBASE_PROJECT_ID}". Use the same project on both.`
+      );
+    }
+
     throw new AppError("Invalid or expired OTP token", 401);
   }
 }
