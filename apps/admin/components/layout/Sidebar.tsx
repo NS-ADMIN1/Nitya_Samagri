@@ -12,6 +12,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { clearAdminSession, getAdminSession, type AdminUser } from "../../lib/adminAuth";
 import { isActive, navForRole, roleLabel } from "../../lib/nav";
+import { useWaitingCount } from "../../lib/helpChats";
 import { BRAND } from "../../lib/theme";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
@@ -44,6 +45,8 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
   };
 
   const groups = navForRole(user?.role);
+  // Chats waiting for the team, shown next to "Help chats".
+  const waiting = useWaitingCount(user?.role);
 
   return (
     <>
@@ -110,6 +113,12 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
                 >
                   <Icon name={item.icon} size={19} className={on ? "text-gold" : "text-[#A9B4CB]"} />
                   {item.label}
+                  {item.id === "help-chats" && !!waiting && (
+                    <span className="ml-auto rounded-full bg-gold px-2 py-px text-xs font-bold tabular-nums text-navy">
+                      {waiting}
+                      <span className="sr-only"> waiting</span>
+                    </span>
+                  )}
                 </Link>
               );
             })}

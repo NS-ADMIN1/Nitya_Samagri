@@ -1,0 +1,14 @@
+# Agents (same as Ticketresolver)
+langgraph>=0.2.0
+anthropic>=0.34.0
+python-dotenv>=1.0.0
+
+# API
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+python-multipart>=0.0.9   # photo uploads
+
+# Data and services
+pymongo>=4.6.0            # chat_* collections on the backend's MongoDB
+httpx>=0.27.0             # calls to the backend API
+boto3>=1.34.0             # customer photos on S3

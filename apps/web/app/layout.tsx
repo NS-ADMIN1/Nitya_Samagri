@@ -6,6 +6,7 @@ import { Inter, Playfair_Display } from "next/font/google";
 import Header from "../components/layout/Header";
 import Footer from "../components/layout/Footer";
 import MobileBottomNav from "../components/layout/MobileBottomNav";
+import HelpLauncher from "../components/help/HelpLauncher";
 import "./globals.css";
 
 const inter = Inter({
@@ -112,6 +113,8 @@ export default function RootLayout({
 
         <Footer />
         <MobileBottomNav />
+        {/* Help chat button + panel, on every page */}
+        <HelpLauncher />
 
         {/* Razorpay checkout script */}
         <script

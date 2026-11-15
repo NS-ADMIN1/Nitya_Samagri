@@ -15,6 +15,7 @@ import { apiFetch, clearSession, isLoggedIn } from "../../lib/auth";
 import { formatPrice } from "../../lib/format";
 import { BRAND } from "../../lib/theme";
 import AddressesPanel from "../../components/account/AddressesPanel";
+import HelpChatsPanel from "../../components/account/HelpChatsPanel";
 import OrderCard from "../../components/account/OrderCard";
 import OrdersPanel from "../../components/account/OrdersPanel";
 import Icon from "../../components/ui/Icon";
@@ -24,6 +25,7 @@ const SECTIONS = [
   { id: "orders", label: "My Orders", icon: "box" },
   { id: "addresses", label: "Addresses", icon: "pin" },
   { id: "profile", label: "Profile", icon: "user" },
+  { id: "help", label: "Help", icon: "chat" },
 ];
 
 const RECENT_ORDERS = 3;
@@ -215,6 +217,8 @@ export default function AccountPage() {
             <OrdersPanel />
           ) : section === "addresses" ? (
             <AddressesPanel />
+          ) : section === "help" ? (
+            <HelpChatsPanel />
           ) : (
             <Profile />
           )}

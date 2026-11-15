@@ -64,7 +64,9 @@ export function toE164Phone(rawPhone: string): string | null {
   return `+91${digits}`;
 }
 
-async function refreshAccessToken(): Promise<string | null> {
+// Exported so other API clients (lib/chatApi.ts, for the help chat service)
+// can renew an expired login the same way apiFetch does.
+export async function refreshAccessToken(): Promise<string | null> {
   const refreshToken = getRefreshToken();
   if (!refreshToken) return null;
 

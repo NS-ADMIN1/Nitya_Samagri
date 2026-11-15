@@ -25,6 +25,11 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_APP_URL:   process.env.NEXT_PUBLIC_APP_URL  || "https://admin.nityasamagri.com",
     NEXT_PUBLIC_API_URL:   process.env.NEXT_PUBLIC_API_URL  || "http://localhost:4000/api/v1",
     NEXT_PUBLIC_WS_URL:    process.env.NEXT_PUBLIC_WS_URL   || "ws://localhost:4000/ws",
+    // Help chat service (the Python chatbot in /chatbot). Production builds
+    // default to the live address, so the Dockerfile and workflows need no
+    // new build arg; set NEXT_PUBLIC_CHAT_URL to point somewhere else.
+    NEXT_PUBLIC_CHAT_URL:  process.env.NEXT_PUBLIC_CHAT_URL
+                           || (process.env.NODE_ENV === "production" ? "https://chat.nityasamagri.in" : "http://localhost:5000"),
   },
 
   // ── Strict security — admin must not be iframe-able ───────────────────────
@@ -45,7 +50,7 @@ const nextConfig: NextConfig = {
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
               "font-src 'self' https://fonts.gstatic.com",
               "img-src 'self' data: blob: https:",
-              "connect-src 'self' https://api.adminns.in wss://api.adminns.in",
+              "connect-src 'self' https://api.adminns.in wss://api.adminns.in https://chat.nityasamagri.in",
               "frame-ancestors 'none'",
             ].join("; "),
           },

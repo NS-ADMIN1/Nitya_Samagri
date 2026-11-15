@@ -52,7 +52,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   return body as T;
 }
 
-async function tryRefresh(refreshToken: string): Promise<boolean> {
+// Exported so lib/chatApi.ts (the help chat service) can renew an expired
+// login the same way request() does.
+export async function tryRefresh(refreshToken: string): Promise<boolean> {
   try {
     const res = await fetch(apiUrl("/auth/refresh"), {
       method: "POST",

@@ -24,6 +24,12 @@ export type Permission =
   | "team.manage"
   | "settings.manage";
 
+/**
+ * Staff roles that can open Help chats (app/help-chats). The help chat
+ * service (/chatbot) enforces the same list; keep the two in step.
+ */
+export const HELP_CHAT_ROLES = ["super_admin", "admin", "support"];
+
 export interface NavItem {
   id: string;
   label: string;
@@ -31,6 +37,12 @@ export interface NavItem {
   icon: IconName;
   /** Permission needed to see the item. Omit for items every staff member sees. */
   permission?: Permission;
+  /**
+   * Roles that see the item, for pages the backend's permission list does not
+   * cover (Help chats lives in the separate chat service). Used instead of
+   * `permission` when set.
+   */
+  roles?: string[];
   /** false while the page is still being built — shown greyed out, not clickable. */
   ready?: boolean;
 }
@@ -46,6 +58,7 @@ export const NAV: NavGroup[] = [
     items: [
       { id: "dashboard", label: "Dashboard", href: "/dashboard", icon: "dashboard" },
       { id: "orders", label: "Orders", href: "/orders", icon: "orders", permission: "orders.view" },
+      { id: "help-chats", label: "Help chats", href: "/help-chats", icon: "chat", roles: HELP_CHAT_ROLES },
     ],
   },
   {
@@ -103,6 +116,7 @@ export function roleLabel(role?: string): string {
 }
 
 export function canSee(item: NavItem, role?: string): boolean {
+  if (item.roles) return role === "super_admin" || (!!role && item.roles.includes(role));
   if (!item.permission) return true;
   if (role === "super_admin") return true;
   if (!role) return false;

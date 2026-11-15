@@ -99,6 +99,21 @@ const PATHS = {
       <circle cx="12" cy="9" r="2.5" />
     </>
   ),
+  // Help chat (components/help/*)
+  chat: (
+    <>
+      <path d="M21 12a8 8 0 0 1-11.600 7.100L4 20l1-4.600A8 8 0 1 1 21 12z" />
+      <path d="M8.500 11h.010M12 11h.010M15.500 11h.010" />
+    </>
+  ),
+  camera: (
+    <>
+      <rect x="3" y="6" width="18" height="14" rx="2" />
+      <circle cx="12" cy="13" r="3.500" />
+      <path d="M8 6l1.500-2h5L16 6" />
+    </>
+  ),
+  send: <path d="M5 12h14M13 6l6 6-6 6" />,
 };
 
 // The JSDoc below gives TypeScript pages (.tsx) the right prop types.
