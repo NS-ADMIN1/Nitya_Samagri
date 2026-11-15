@@ -88,6 +88,38 @@ describe("POST /api/v1/auth/email-otp", () => {
   });
 });
 
+describe("POST /api/v1/auth/register without a password (OTP-only accounts)", () => {
+  it("does not ask for a password", async () => {
+    const res = await request(app).post("/api/v1/auth/register").send({
+      name: "Test User",
+      phone: "+919876543210",
+    });
+
+    // Still refused — nothing was verified — but not because of the password.
+    expect(res.status).toBe(400);
+    expect(res.body.errors).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: "password" })])
+    );
+  });
+});
+
+describe("POST /api/v1/auth/email-login", () => {
+  it("rejects sending a login code to an invalid email with 400", async () => {
+    const res = await request(app).post("/api/v1/auth/email-login/send").send({ email: "not-an-email" });
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects a login code that is not 6 digits with 400", async () => {
+    const res = await request(app)
+      .post("/api/v1/auth/email-login/verify")
+      .send({ email: "test@example.com", code: "12ab" });
+    expect(res.status).toBe(400);
+    expect(res.body.errors).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: "code" })])
+    );
+  });
+});
+
 describe("POST /api/v1/auth/login", () => {
   it("rejects an invalid phone number with 400", async () => {
     const res = await request(app).post("/api/v1/auth/login").send({

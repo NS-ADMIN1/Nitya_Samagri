@@ -1,18 +1,25 @@
 "use client";
 
-// apps/web/app/login/page.tsx — log in or create an account.
+// apps/web/app/login/page.tsx — one screen to log in or sign up, OTP only.
 //
-// Three real paths, all unchanged on the backend
-// (backend/src/modules/auth/auth.routes.ts):
-//   • Password login   POST /auth/login          { phone, password }
-//   • OTP login        Firebase sends and checks the SMS code in the browser,
-//                      then POST /auth/otp/verify { idToken }. This also
-//                      creates the account for a number seen for the first time.
-//   • Sign up          The customer must first verify EITHER the mobile number
-//                      (Firebase SMS OTP → idToken) OR the email
-//                      (POST /auth/email-otp/send, then /auth/email-otp/verify
-//                      → emailToken). POST /auth/register takes that proof,
-//                      refuses a sign-up without one, and logs straight in.
+// Mobile (the default):
+//   1. Mobile number → Continue. Firebase sends the SMS OTP in the browser.
+//   2. Enter the OTP → POST /auth/otp/verify { idToken }. This logs in, and
+//      creates the account for a number seen for the first time
+//      (the reply says isNewUser).
+//   3. New customers only: name (+ optional email) → PATCH /auth/me.
+//
+// "Use Email-ID":
+//   1. Email → POST /auth/email-login/send (a 6-digit code by email).
+//   2. Enter the code → POST /auth/email-login/verify { email, code }.
+//      A customer with that (verified) email is logged in; an email with no
+//      account gets { isNewUser, emailToken } instead.
+//   3. New customers only: name + mobile number → POST /auth/register
+//      { name, phone, email, emailToken } — no password, the account stays
+//      OTP-only.
+//
+// There is no password login on the storefront any more (staff still use
+// their password on the admin panel).
 //
 // After login the customer returns to where they came from:
 //   /login?next=/cart  →  back to the cart.
@@ -21,27 +28,28 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ConfirmationResult } from "firebase/auth";
-import { apiFetch, isLoggedIn, saveSession, toE164Phone } from "../../lib/auth";
+import { apiFetch, isLoggedIn, saveSession, toE164Phone, updateStoredUser } from "../../lib/auth";
 import type { SessionUser } from "../../lib/auth";
 import { sendFirebaseOtp } from "../../lib/firebase";
 import { BRAND } from "../../lib/theme";
 import OtpInput from "../../components/ui/OtpInput";
 
-type Mode = "login" | "signup";
-type Method = "password" | "otp";
-type VerifyBy = "mobile" | "email";
-type AuthData = { data: { user: SessionUser; accessToken: string; refreshToken: string } };
+type Step = "phone" | "phoneOtp" | "email" | "emailOtp" | "profile";
+// Which way the new customer came in decides what the last step asks for.
+type NewVia = "phone" | "email";
 
-// A finished sign-up check, kept so a retry (say, after "phone already
-// registered") doesn't need a fresh code. `target` is the number or email
-// it proves.
-type SignupProof = { by: VerifyBy; target: string; token: string };
+type Session = { user: SessionUser; accessToken: string; refreshToken: string };
+type OtpLoginData = Session & { isNewUser?: boolean };
+type EmailLoginData = (Session & { isNewUser: false }) | { isNewUser: true; emailToken: string };
 
 const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 
+// "9876543210" → "98765 43210", for showing the number back to the customer.
+const prettyPhone = (digits: string) => (digits.length > 5 ? `${digits.slice(0, 5)} ${digits.slice(5)}` : digits);
+
 const RECAPTCHA_CONTAINER_ID = "ns-login-recaptcha";
 const RESEND_WAIT_SECONDS = 30;
-const MIN_PASSWORD_LENGTH = 8; // RegisterSchema on the backend
+const CODE_LENGTH = 6;
 
 // Only ever redirect to a page on this site.
 function safeNext(raw: string | null): string {
@@ -49,30 +57,78 @@ function safeNext(raw: string | null): string {
   return raw;
 }
 
-function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
+// A text box with its label sitting on the top border.
+function FloatingField({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-[13px] font-semibold">
+    <div className="relative">
+      <label
+        htmlFor={id}
+        className="absolute -top-2.5 left-3 z-10 bg-white px-1.5 text-xs font-semibold text-navy-soft"
+      >
         {label}
       </label>
       {children}
-      {hint && <p className="text-[13px] text-slate">{hint}</p>}
     </div>
   );
 }
 
-function SegmentButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+const BOX =
+  "flex h-14 items-center gap-2.5 rounded-md border-2 border-navy-soft bg-white px-3.5 focus-within:border-gold";
+const BOX_INPUT = "min-w-0 flex-1 border-0 bg-transparent text-[17px] text-navy outline-none placeholder:text-slate";
+
+function PhoneBox({
+  id,
+  value,
+  onChange,
+  autoFocus = false,
+}: {
+  id: string;
+  value: string;
+  onChange: (digits: string) => void;
+  autoFocus?: boolean;
+}) {
+  return (
+    <div className={BOX}>
+      <span className="text-base font-semibold text-navy">+91</span>
+      <span aria-hidden="true" className="h-6 w-px bg-line" />
+      <input
+        id={id}
+        type="tel"
+        inputMode="numeric"
+        autoComplete="tel-national"
+        autoFocus={autoFocus}
+        value={value}
+        onChange={(e) => onChange(e.target.value.replace(/\D/g, "").replace(/^91(?=\d{10})/, "").slice(0, 10))}
+        placeholder="10-digit mobile number"
+        className={BOX_INPUT}
+      />
+    </div>
+  );
+}
+
+function BackButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       type="button"
-      aria-pressed={active}
       onClick={onClick}
-      className={`min-h-[44px] flex-1 rounded text-sm font-semibold ${
-        active ? "bg-navy text-white" : "text-navy hover:bg-mist"
-      }`}
+      className="-ml-2 mb-2 inline-flex min-h-[44px] items-center gap-1 self-start px-2 text-sm font-semibold text-navy"
     >
-      {children}
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M15 18l-6-6 6-6" />
+      </svg>
+      Back
     </button>
+  );
+}
+
+function VerifiedPill({ children }: { children: ReactNode }) {
+  return (
+    <p className="inline-flex items-center gap-2 self-start rounded-full bg-[#E8F3EC] py-1.5 pl-2 pr-3 text-[13px] font-semibold text-success">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5 12.5l4.5 4.5L19 7.5" />
+      </svg>
+      {children}
+    </p>
   );
 }
 
@@ -81,34 +137,33 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const next = safeNext(searchParams.get("next"));
 
-  const [mode, setMode] = useState<Mode>("login");
-  const [method, setMethod] = useState<Method>("password");
-  const [verifyBy, setVerifyBy] = useState<VerifyBy>("mobile");
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [step, setStep] = useState<Step>("phone");
+  const [phone, setPhone] = useState(""); // 10 digits, no +91
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [otp, setOtp] = useState("");
-  const [otpSent, setOtpSent] = useState(false);
   const [resendIn, setResendIn] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
 
-  // Firebase's handle between "Send OTP" and "Verify" — its .confirm(code)
-  // checks the code and returns the ID token the backend verifies.
+  // Last step, for new customers only.
+  const [newVia, setNewVia] = useState<NewVia>("phone");
+  const [name, setName] = useState("");
+  const [profileEmail, setProfileEmail] = useState("");
+  const [profilePhone, setProfilePhone] = useState("");
+  const emailTokenRef = useRef<string | null>(null);
+
+  // Firebase's handle between sending the SMS and checking the code — its
+  // .confirm(code) returns the ID token the backend verifies.
   const confirmationRef = useRef<ConfirmationResult | null>(null);
-  const proofRef = useRef<SignupProof | null>(null);
-
-  // Where the code goes: always the phone for OTP login; for sign-up, the
-  // customer's choice.
-  const codeChannel: VerifyBy = mode === "signup" ? verifyBy : "mobile";
+  // Stops a second check of the same code (auto-check + button press).
+  const checkingRef = useRef(false);
 
   // Already signed in: nothing to do here.
   useEffect(() => {
     if (isLoggedIn()) router.replace(next === "/" ? "/account" : next);
-  }, [router, next]);
+    // Only on arrival: a new customer is signed in before the last step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (resendIn <= 0) return undefined;
@@ -116,68 +171,21 @@ function LoginForm() {
     return () => clearInterval(timer);
   }, [resendIn]);
 
-  const resetOtp = () => {
+  const goTo = (nextStep: Step) => {
+    setStep(nextStep);
+    setError("");
     setOtp("");
-    setOtpSent(false);
-    setResendIn(0);
-    confirmationRef.current = null;
-    proofRef.current = null;
   };
 
-  const switchVerifyBy = (next: VerifyBy) => {
-    setVerifyBy(next);
-    setError("");
-    setNotice("");
-    resetOtp();
-  };
+  const finish = () => router.replace(next);
 
-  const switchMode = (nextMode: Mode) => {
-    setMode(nextMode);
-    setError("");
-    setNotice("");
-    resetOtp();
-  };
-
-  const switchMethod = (nextMethod: Method) => {
-    setMethod(nextMethod);
-    setError("");
-    setNotice("");
-    resetOtp();
-  };
-
-  const finish = (data: AuthData["data"]) => {
+  const startSession = (data: Session) =>
     saveSession({ accessToken: data.accessToken, refreshToken: data.refreshToken }, data.user);
-    router.replace(next);
-  };
 
-  const sendOtp = async () => {
+  // ── Mobile ─────────────────────────────────────────────────────────────────
+
+  const sendPhoneOtp = async () => {
     setError("");
-    setNotice("");
-
-    if (codeChannel === "email") {
-      if (!isEmail(email)) {
-        setError("Enter a valid email address.");
-        return;
-      }
-      setLoading(true);
-      try {
-        const { ok, body } = await apiFetch("/auth/email-otp/send", {
-          method: "POST",
-          body: JSON.stringify({ email: email.trim() }),
-        });
-        if (!ok) throw new Error(body.message || "We couldn't send the code. Please try again.");
-        proofRef.current = null;
-        setOtp("");
-        setOtpSent(true);
-        setResendIn(RESEND_WAIT_SECONDS);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "We couldn't send the code. Please try again.");
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
     const e164 = toE164Phone(phone);
     if (!e164) {
       setError("Enter a valid 10-digit mobile number.");
@@ -186,9 +194,8 @@ function LoginForm() {
     setLoading(true);
     try {
       confirmationRef.current = await sendFirebaseOtp(e164, RECAPTCHA_CONTAINER_ID);
-      proofRef.current = null;
       setOtp("");
-      setOtpSent(true);
+      setStep("phoneOtp");
       setResendIn(RESEND_WAIT_SECONDS);
     } catch {
       setError("We couldn't send the OTP. Please check the number and try again.");
@@ -197,153 +204,216 @@ function LoginForm() {
     }
   };
 
-  const loginWithPassword = async (e164: string) => {
-    const { ok, body } = await apiFetch<AuthData>("/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ phone: e164, password }),
-    });
-    if (!ok) throw new Error(body.message || "Incorrect mobile number or password.");
-    finish(body.data);
-  };
-
-  const loginWithOtp = async () => {
-    if (!confirmationRef.current) throw new Error("Please request a new OTP.");
+  const verifyPhoneOtp = async (code: string) => {
+    if (!confirmationRef.current) throw new Error("Please ask for a new OTP.");
     let idToken: string;
     try {
-      const credential = await confirmationRef.current.confirm(otp);
+      const credential = await confirmationRef.current.confirm(code);
       idToken = await credential.user.getIdToken();
     } catch {
       throw new Error("That OTP is incorrect or has expired. Please try again.");
     }
-    const { ok, body } = await apiFetch<AuthData>("/auth/otp/verify", {
+    const { ok, body } = await apiFetch<{ data: OtpLoginData }>("/auth/otp/verify", {
       method: "POST",
       body: JSON.stringify({ idToken }),
     });
     if (!ok) throw new Error(body.message || "We couldn't verify the OTP. Please try again.");
-    finish(body.data);
-  };
 
-  // Turn the code the customer typed into proof the backend accepts:
-  // a Firebase ID token for the phone, or an emailToken for the email.
-  const getSignupProof = async (e164: string): Promise<SignupProof> => {
-    const target = verifyBy === "mobile" ? e164 : email.trim().toLowerCase();
-    const saved = proofRef.current;
-    if (saved && saved.by === verifyBy && saved.target === target) return saved;
-
-    let token: string;
-    if (verifyBy === "mobile") {
-      if (!confirmationRef.current) throw new Error("Please request a new OTP.");
-      try {
-        const credential = await confirmationRef.current.confirm(otp);
-        token = await credential.user.getIdToken();
-      } catch {
-        throw new Error("That OTP is incorrect or has expired. Please try again.");
-      }
+    startSession(body.data);
+    if (body.data.isNewUser) {
+      setNewVia("phone");
+      setName("");
+      setProfileEmail("");
+      goTo("profile");
     } else {
-      const { ok, body } = await apiFetch<{ data: { emailToken: string } }>("/auth/email-otp/verify", {
-        method: "POST",
-        body: JSON.stringify({ email: target, code: otp }),
-      });
-      if (!ok) throw new Error(body.message || "That code is incorrect or has expired. Please try again.");
-      token = body.data.emailToken;
+      finish();
     }
-
-    proofRef.current = { by: verifyBy, target, token };
-    return proofRef.current;
   };
 
-  const signUp = async (e164: string) => {
-    const proof = await getSignupProof(e164);
-    const { ok, body } = await apiFetch<Partial<AuthData>>("/auth/register", {
-      method: "POST",
-      body: JSON.stringify({
-        name: name.trim(),
-        phone: e164,
-        email: email.trim() || undefined,
-        password,
-        ...(proof.by === "mobile" ? { idToken: proof.token } : { emailToken: proof.token }),
-      }),
-    });
-    if (!ok || !body.data) throw new Error(body.message || "We couldn't create your account. Please try again.");
-    finish(body.data);
-  };
+  // ── Email ──────────────────────────────────────────────────────────────────
 
-  const submit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const sendEmailCode = async () => {
     setError("");
-    setNotice("");
-
-    const e164 = toE164Phone(phone);
-    if (!e164) {
-      setError("Enter a valid 10-digit mobile number.");
+    if (!isEmail(email)) {
+      setError("Enter a valid email address.");
       return;
     }
-
-    if (mode === "signup") {
-      if (name.trim().length < 2) {
-        setError("Enter your full name.");
-        return;
-      }
-      if (password.length < MIN_PASSWORD_LENGTH) {
-        setError(`Choose a password with at least ${MIN_PASSWORD_LENGTH} characters.`);
-        return;
-      }
-      if (password !== confirmPassword) {
-        setError("The two passwords don't match.");
-        return;
-      }
-      if (email.trim() && !isEmail(email)) {
-        setError("Enter a valid email address.");
-        return;
-      }
-      if (!otpSent || otp.length !== 6) {
-        setError(
-          verifyBy === "mobile"
-            ? "Verify your mobile number: enter the 6-digit OTP sent to your phone."
-            : "Verify your email: enter the 6-digit code sent to your email."
-        );
-        return;
-      }
-    } else if (method === "password") {
-      if (!password) {
-        setError("Enter your password.");
-        return;
-      }
-    } else if (!otpSent || otp.length !== 6) {
-      setError("Enter the 6-digit OTP sent to your phone.");
-      return;
-    }
-
     setLoading(true);
     try {
-      if (mode === "signup") await signUp(e164);
-      else if (method === "password") await loginWithPassword(e164);
-      else await loginWithOtp();
+      const { ok, body } = await apiFetch("/auth/email-login/send", {
+        method: "POST",
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      if (!ok) throw new Error(body.message || "We couldn't send the code. Please try again.");
+      setOtp("");
+      setStep("emailOtp");
+      setResendIn(RESEND_WAIT_SECONDS);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+      setError(err instanceof Error ? err.message : "We couldn't send the code. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
-  const usingOtp = mode === "login" && method === "otp";
-  const showCodeStep = usingOtp || mode === "signup";
-  const codeTarget = codeChannel === "email" ? email.trim() : `+91 ${phone}`;
-  const submitLabel = loading
-    ? "Please wait…"
-    : mode === "signup"
-      ? "Verify and create account"
-      : usingOtp
-        ? "Verify and log in"
-        : "Log in";
+  const verifyEmailCode = async (code: string) => {
+    const { ok, body } = await apiFetch<{ data: EmailLoginData }>("/auth/email-login/verify", {
+      method: "POST",
+      body: JSON.stringify({ email: email.trim(), code }),
+    });
+    if (!ok) throw new Error(body.message || "That code is incorrect or has expired. Please try again.");
+
+    const data = body.data;
+    if (data.isNewUser) {
+      emailTokenRef.current = data.emailToken;
+      setNewVia("email");
+      setName("");
+      setProfilePhone("");
+      goTo("profile");
+    } else {
+      startSession(data);
+      finish();
+    }
+  };
+
+  // ── Code entry (both ways) ─────────────────────────────────────────────────
+
+  const checkCode = async (code: string) => {
+    if (checkingRef.current) return;
+    if (code.length !== CODE_LENGTH) {
+      setError(`Enter the ${CODE_LENGTH}-digit ${step === "emailOtp" ? "code" : "OTP"}.`);
+      return;
+    }
+    checkingRef.current = true;
+    setError("");
+    setLoading(true);
+    try {
+      if (step === "emailOtp") await verifyEmailCode(code);
+      else await verifyPhoneOtp(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+    } finally {
+      checkingRef.current = false;
+      setLoading(false);
+    }
+  };
+
+  // Check the code as soon as all 6 digits are in (typed, pasted or
+  // autofilled). The ref always holds this render's checkCode, so the effect
+  // only re-runs when the code itself changes.
+  const checkCodeRef = useRef(checkCode);
+  checkCodeRef.current = checkCode;
+  useEffect(() => {
+    if ((step === "phoneOtp" || step === "emailOtp") && otp.length === CODE_LENGTH) checkCodeRef.current(otp);
+  }, [otp, step]);
+
+  const resend = () => (step === "emailOtp" ? sendEmailCode() : sendPhoneOtp());
+
+  // ── New customer: last step ────────────────────────────────────────────────
+
+  const saveProfile = async () => {
+    setError("");
+    if (name.trim().length < 2) {
+      setError("Enter your full name.");
+      return;
+    }
+
+    if (newVia === "phone") {
+      const extraEmail = profileEmail.trim();
+      if (extraEmail && !isEmail(extraEmail)) {
+        setError("Enter a valid email address, or leave it empty.");
+        return;
+      }
+      setLoading(true);
+      try {
+        const { ok, body } = await apiFetch("/auth/me", {
+          method: "PATCH",
+          body: JSON.stringify({ name: name.trim(), ...(extraEmail ? { email: extraEmail } : {}) }),
+        });
+        if (!ok) throw new Error(body.message || "We couldn't save your details. Please try again.");
+        updateStoredUser({ name: name.trim(), ...(extraEmail ? { email: extraEmail.toLowerCase() } : {}) });
+        finish();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "We couldn't save your details. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    // Came in by email: the account is created now, with the mobile number
+    // the order deliveries need.
+    const e164 = toE164Phone(profilePhone);
+    if (!e164) {
+      setError("Enter a valid 10-digit mobile number.");
+      return;
+    }
+    if (!emailTokenRef.current) {
+      setError("Your email check has expired. Please go back and ask for a new code.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const { ok, status, body } = await apiFetch<{ data?: Session }>("/auth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(),
+          phone: e164,
+          email: email.trim(),
+          emailToken: emailTokenRef.current,
+        }),
+      });
+      if (!ok || !body.data) {
+        if (status === 409 && /phone/i.test(body.message || "")) {
+          throw new Error("This mobile number already has an account. Please log in with your mobile number instead.");
+        }
+        throw new Error(body.message || "We couldn't create your account. Please try again.");
+      }
+      startSession(body.data);
+      finish();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "We couldn't create your account. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // ── Screen ─────────────────────────────────────────────────────────────────
+
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (loading) return;
+    if (step === "phone") sendPhoneOtp();
+    else if (step === "email") sendEmailCode();
+    else if (step === "phoneOtp" || step === "emailOtp") checkCode(otp);
+    else saveProfile();
+  };
+
+  const phoneValid = !!toE164Phone(phone);
+  const emailValid = isEmail(email);
+  const onCodeStep = step === "phoneOtp" || step === "emailOtp";
+  const codeWord = step === "emailOtp" ? "code" : "OTP";
+
+  // Continue stays grey until the number / email / code is complete.
+  const submitDisabled =
+    loading ||
+    (step === "phone" && !phoneValid) ||
+    (step === "email" && !emailValid) ||
+    (onCodeStep && otp.length !== CODE_LENGTH);
+
+  let submitLabel = "Continue";
+  if (onCodeStep) submitLabel = "Verify";
+  if (step === "profile") submitLabel = newVia === "phone" ? "Start shopping" : "Create account";
+  if (loading) submitLabel = "Please wait…";
 
   return (
     <div className="bg-offwhite">
       {/* Invisible reCAPTCHA anchor required by Firebase phone auth */}
       <div id={RECAPTCHA_CONTAINER_ID} />
 
-      <div className="site-container flex justify-center py-8 md:py-14">
-        <div className="flex w-full max-w-[920px] flex-col overflow-hidden rounded-md border border-line bg-white md:flex-row">
+      <div className="site-container flex justify-center py-0 md:py-14">
+        <div className="-mx-4 flex w-[calc(100%+2rem)] max-w-[880px] flex-col overflow-hidden bg-white md:mx-0 md:w-full md:flex-row md:rounded-md md:border md:border-line">
+          <div className="h-1.5 bg-navy md:hidden" aria-hidden="true" />
+
           <div className="hidden flex-col justify-between gap-10 bg-navy p-10 text-white md:flex md:w-[42%]">
             <div className="flex flex-col gap-4">
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold">{BRAND.wordmark}</p>
@@ -357,203 +427,199 @@ function LoginForm() {
             </ul>
           </div>
 
-          <div className="flex flex-1 flex-col gap-5 p-5 md:p-10">
-            <div role="group" aria-label="Log in or sign up" className="flex gap-1 rounded border border-line p-1">
-              <SegmentButton active={mode === "login"} onClick={() => switchMode("login")}>
-                Log in
-              </SegmentButton>
-              <SegmentButton active={mode === "signup"} onClick={() => switchMode("signup")}>
-                Sign up
-              </SegmentButton>
-            </div>
-
-            <h1 className="heading-display text-[26px] md:text-[30px]">
-              {mode === "login" ? "Log in to your account" : "Create your account"}
-            </h1>
-
-            {mode === "login" && (
-              <div role="group" aria-label="How to log in" className="flex gap-2">
-                {(["password", "otp"] as Method[]).map((m) => (
+          <form
+            onSubmit={submit}
+            noValidate
+            className="flex min-h-[calc(100svh-180px)] flex-1 flex-col px-5 pb-6 pt-8 md:min-h-[520px] md:p-12"
+          >
+            {/* ── Step 1: mobile number ── */}
+            {step === "phone" && (
+              <>
+                <h1 className="heading-display text-[26px] font-bold md:text-[28px]">Log in or sign up</h1>
+                <p className="mt-2 text-[15px] text-slate">Enter your mobile number to continue</p>
+                <div className="mt-8">
+                  <FloatingField id="login-phone" label="Mobile number">
+                    <PhoneBox id="login-phone" value={phone} onChange={setPhone} autoFocus />
+                  </FloatingField>
+                </div>
+                <div className="mt-2 flex justify-end">
                   <button
-                    key={m}
                     type="button"
-                    aria-pressed={method === m}
-                    onClick={() => switchMethod(m)}
-                    className={`inline-flex min-h-[40px] items-center rounded-full border px-4 text-[13px] font-medium ${
-                      method === m ? "border-navy bg-navy text-white" : "border-field bg-white text-navy hover:border-navy"
-                    }`}
+                    onClick={() => goTo("email")}
+                    className="min-h-[44px] text-sm font-semibold text-navy-soft hover:text-navy"
                   >
-                    {m === "password" ? "With password" : "With mobile OTP"}
+                    Use Email-ID
                   </button>
-                ))}
-              </div>
+                </div>
+              </>
             )}
 
-            <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-              {mode === "signup" && (
-                <Field id="login-name" label="Full name">
-                  <input
-                    id="login-name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    autoComplete="name"
-                    className="input"
-                  />
-                </Field>
-              )}
+            {/* ── Step 1 (email): email address ── */}
+            {step === "email" && (
+              <>
+                <h1 className="heading-display text-[26px] font-bold md:text-[28px]">Log in or sign up</h1>
+                <p className="mt-2 text-[15px] text-slate">Enter your email to continue</p>
+                <div className="mt-8">
+                  <FloatingField id="login-email" label="Email-ID">
+                    <div className={BOX}>
+                      <input
+                        id="login-email"
+                        type="email"
+                        autoComplete="email"
+                        autoFocus
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className={BOX_INPUT}
+                      />
+                    </div>
+                  </FloatingField>
+                </div>
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => goTo("phone")}
+                    className="min-h-[44px] text-sm font-semibold text-navy-soft hover:text-navy"
+                  >
+                    Use mobile number
+                  </button>
+                </div>
+              </>
+            )}
 
-              <Field id="login-phone" label="Mobile number">
-                <div className="flex gap-2">
-                  <span className="input flex w-14 shrink-0 items-center justify-center px-0 text-slate" aria-hidden="true">
-                    +91
+            {(step === "phone" || step === "email") && (
+              <p className="mt-4 text-[13px] leading-relaxed text-slate">
+                By continuing, you agree to {BRAND.name}&apos;s Terms of Use and Privacy Policy.
+              </p>
+            )}
+
+            {/* ── Step 2: the code ── */}
+            {onCodeStep && (
+              <>
+                <BackButton onClick={() => goTo(step === "emailOtp" ? "email" : "phone")} />
+                <h1 className="heading-display text-[26px] font-bold md:text-[28px]">
+                  Enter the {codeWord}
+                </h1>
+                <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[15px] text-slate">
+                  <span>
+                    Sent to{" "}
+                    <strong className="font-semibold text-navy">
+                      {step === "emailOtp" ? email.trim() : `+91 ${prettyPhone(phone)}`}
+                    </strong>
                   </span>
-                  <input
-                    id="login-phone"
-                    type="tel"
-                    inputMode="numeric"
-                    autoComplete="tel-national"
-                    value={phone}
-                    onChange={(e) => {
-                      setPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
-                      if (codeChannel === "mobile" && (otpSent || proofRef.current)) resetOtp();
-                    }}
-                    placeholder="10-digit number"
-                    className="input min-w-0"
-                  />
-                </div>
-              </Field>
-
-              {mode === "signup" && (
-                <Field id="login-email" label={verifyBy === "email" ? "Email" : "Email (optional)"}>
-                  <input
-                    id="login-email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      if (codeChannel === "email" && (otpSent || proofRef.current)) resetOtp();
-                    }}
-                    autoComplete="email"
-                    className="input"
-                  />
-                </Field>
-              )}
-
-              {!usingOtp && (
-                <Field
-                  id="login-password"
-                  label="Password"
-                  hint={mode === "signup" ? `At least ${MIN_PASSWORD_LENGTH} characters.` : undefined}
-                >
-                  <input
-                    id="login-password"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                    className="input"
-                  />
-                </Field>
-              )}
-
-              {mode === "signup" && (
-                <Field id="login-confirm" label="Confirm password">
-                  <input
-                    id="login-confirm"
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    autoComplete="new-password"
-                    className="input"
-                  />
-                </Field>
-              )}
-
-              {mode === "login" && method === "password" && (
-                <p className="text-[13px] text-slate">
-                  Forgot your password?{" "}
-                  <button type="button" onClick={() => switchMethod("otp")} className="font-semibold text-navy underline">
-                    Log in with a mobile OTP instead
+                  <button
+                    type="button"
+                    onClick={() => goTo(step === "emailOtp" ? "email" : "phone")}
+                    className="min-h-[36px] text-sm font-semibold text-navy-soft hover:text-navy"
+                  >
+                    Change
                   </button>
                 </p>
-              )}
-
-              {mode === "signup" && (
-                <div className="flex flex-col gap-2 border-t border-line pt-4">
-                  <p className="text-[13px] font-semibold">Verify your account</p>
-                  <p className="text-[13px] text-slate">
-                    We need to confirm your mobile number or email before creating your account.
-                  </p>
-                  <div role="group" aria-label="Verify with" className="flex gap-2">
-                    {(["mobile", "email"] as VerifyBy[]).map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        aria-pressed={verifyBy === v}
-                        onClick={() => switchVerifyBy(v)}
-                        className={`inline-flex min-h-[40px] items-center rounded-full border px-4 text-[13px] font-medium ${
-                          verifyBy === v ? "border-navy bg-navy text-white" : "border-field bg-white text-navy hover:border-navy"
-                        }`}
-                      >
-                        {v === "mobile" ? "Mobile OTP" : "Email code"}
+                <fieldset className="mt-7">
+                  <legend className="mb-2.5 text-[13px] font-semibold">6-digit {codeWord}</legend>
+                  <OtpInput value={otp} onChange={setOtp} disabled={loading} />
+                </fieldset>
+                <p className="mt-4 text-[13px] text-slate" aria-live="polite">
+                  {resendIn > 0 ? (
+                    <>
+                      Didn&apos;t get it? Resend {codeWord} in{" "}
+                      <strong className="text-navy">0:{String(resendIn).padStart(2, "0")}</strong>
+                    </>
+                  ) : (
+                    <>
+                      Didn&apos;t get it?{" "}
+                      <button type="button" onClick={resend} disabled={loading} className="font-semibold text-navy underline">
+                        Resend {codeWord}
                       </button>
-                    ))}
-                  </div>
+                    </>
+                  )}
+                </p>
+              </>
+            )}
+
+            {/* ── Step 3: new customers only ── */}
+            {step === "profile" && (
+              <>
+                <VerifiedPill>
+                  {newVia === "phone" ? `+91 ${prettyPhone(phone)} verified` : `${email.trim()} verified`}
+                </VerifiedPill>
+                <h1 className="heading-display mt-5 text-[26px] font-bold md:text-[28px]">
+                  {newVia === "phone" ? `Welcome to ${BRAND.name}` : "Create your account"}
+                </h1>
+                <p className="mt-2 text-[15px] leading-relaxed text-slate">
+                  {newVia === "phone"
+                    ? "Your account is ready. Tell us your name so we can address your orders."
+                    : "Add your name and mobile number for delivery updates."}
+                </p>
+
+                <div className="mt-8 flex flex-col gap-6">
+                  <FloatingField id="profile-name" label="Full name">
+                    <div className={BOX}>
+                      <input
+                        id="profile-name"
+                        type="text"
+                        autoComplete="name"
+                        autoFocus
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        className={BOX_INPUT}
+                      />
+                    </div>
+                  </FloatingField>
+
+                  {newVia === "phone" ? (
+                    <FloatingField id="profile-email" label="Email (optional)">
+                      <div className={BOX}>
+                        <input
+                          id="profile-email"
+                          type="email"
+                          autoComplete="email"
+                          value={profileEmail}
+                          onChange={(e) => setProfileEmail(e.target.value)}
+                          placeholder="For order receipts"
+                          className={BOX_INPUT}
+                        />
+                      </div>
+                    </FloatingField>
+                  ) : (
+                    <FloatingField id="profile-phone" label="Mobile number">
+                      <PhoneBox id="profile-phone" value={profilePhone} onChange={setProfilePhone} />
+                    </FloatingField>
+                  )}
                 </div>
-              )}
+              </>
+            )}
 
-              {showCodeStep &&
-                (otpSent ? (
-                  <div className="flex flex-col gap-2">
-                    <p className="text-[13px] font-semibold">
-                      Enter the {codeChannel === "email" ? "code" : "OTP"} sent to {codeTarget}
-                    </p>
-                    <OtpInput value={otp} onChange={setOtp} disabled={loading} />
-                    <p className="text-[13px] text-slate" aria-live="polite">
-                      {resendIn > 0 ? (
-                        `You can ask for a new ${codeChannel === "email" ? "code" : "OTP"} in ${resendIn}s.`
-                      ) : (
-                        <button type="button" onClick={sendOtp} disabled={loading} className="font-semibold text-navy underline">
-                          Send a new {codeChannel === "email" ? "code" : "OTP"}
-                        </button>
-                      )}
-                    </p>
-                  </div>
-                ) : (
-                  <button type="button" onClick={sendOtp} disabled={loading} className="btn btn-outline">
-                    {loading ? "Sending…" : codeChannel === "email" ? "Send code to email" : "Send OTP to mobile"}
-                  </button>
-                ))}
+            {error && (
+              <p role="alert" className="mt-5 rounded border border-danger p-3 text-sm font-semibold text-danger">
+                {error}
+              </p>
+            )}
 
-              {notice && (
-                <p role="status" className="text-sm font-semibold text-success">
-                  {notice}
-                </p>
-              )}
-              {error && (
-                <p role="alert" className="rounded border border-danger p-3 text-sm font-semibold text-danger">
-                  {error}
-                </p>
-              )}
+            <div className="min-h-[32px] flex-1" />
 
-              {(!showCodeStep || otpSent) && (
-                <button type="submit" disabled={loading} className="btn btn-gold min-h-[52px]">
-                  {submitLabel}
-                </button>
-              )}
-            </form>
+            <button type="submit" disabled={submitDisabled} className="btn btn-gold min-h-[52px] w-full text-[15px] disabled:cursor-not-allowed disabled:bg-mist disabled:text-slate disabled:opacity-100"
+            >
+              {submitLabel}
+            </button>
 
-            <p className="text-center text-sm text-slate">
-              {mode === "login" ? "New here? " : "Already have an account? "}
+            {step === "phone" && (
+              <p className="mt-3 text-center text-xs text-slate">We&apos;ll send a 6-digit OTP to this number.</p>
+            )}
+            {step === "email" && (
+              <p className="mt-3 text-center text-xs text-slate">We&apos;ll email you a 6-digit code.</p>
+            )}
+            {step === "profile" && newVia === "phone" && (
               <button
                 type="button"
-                onClick={() => switchMode(mode === "login" ? "signup" : "login")}
-                className="font-semibold text-navy underline"
+                onClick={finish}
+                disabled={loading}
+                className="mt-2 min-h-[44px] text-sm font-semibold text-navy-soft hover:text-navy"
               >
-                {mode === "login" ? "Create an account" : "Log in"}
+                Skip for now
               </button>
-            </p>
-          </div>
+            )}
+          </form>
         </div>
       </div>
     </div>

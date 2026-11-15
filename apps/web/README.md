@@ -69,7 +69,7 @@ Every page fetches live data — nothing is hardcoded/mocked anymore. Endpoints 
 
 | Page | Endpoints |
 |---|---|
-| `login` | `POST /auth/login`, `POST /auth/otp/verify`, `POST /auth/register` |
+| `login` | `POST /auth/otp/verify`, `POST /auth/email-login/send`, `POST /auth/email-login/verify`, `POST /auth/register`, `PATCH /auth/me` (OTP only — no password login) |
 | `(home)` | `GET /products` |
 | `product/[slug]` | `GET /products/:slug` |
 | `cart` | `GET/POST /addresses`, `POST /orders`, `POST /payments/create-order`, `POST /payments/verify` |

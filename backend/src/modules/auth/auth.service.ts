@@ -82,11 +82,16 @@ const hashEmailCode = (email: string, code: string) =>
 const emailProofSecret = () =>
   crypto.createHmac("sha256", env.JWT_SECRET).update("email-verification").digest("hex");
 
-export async function sendEmailCode(email: string): Promise<void> {
+/**
+ * Email a 6-digit code. "signup" (POST /auth/email-otp/send) refuses an
+ * email that already has an account; "login" (POST /auth/email-login/send)
+ * sends to any address, since the same code then logs in or starts a sign-up.
+ */
+export async function sendEmailCode(email: string, purpose: "signup" | "login" = "signup"): Promise<void> {
   if (env.NODE_ENV !== "development" && (!env.GMAIL_USER || !env.GMAIL_APP_PASSWORD)) {
     throw new AppError("Email verification is not available right now. Please verify with your mobile number.", 503);
   }
-  if (await User.exists({ email })) throw new AppError("Email already registered", 409);
+  if (purpose === "signup" && (await User.exists({ email }))) throw new AppError("Email already registered", 409);
 
   // One code per 30 seconds…
   const waitSet = await redis.set(emailWaitKey(email), "1", "EX", EMAIL_CODE_RESEND_SECONDS, "NX");
@@ -125,7 +130,8 @@ export async function sendEmailCode(email: string): Promise<void> {
   if (env.NODE_ENV === "development") logger.info(`[EMAIL CODE] ${email}: ${code}`);
 }
 
-export async function verifyEmailCode({ email, code }: EmailOtpVerifyInput) {
+/** Check an emailed code; a correct code is used up. Throws on a wrong, expired or over-tried code. */
+async function checkEmailCode(email: string, code: string): Promise<void> {
   const stored = await redis.get(emailCodeKey(email));
   if (!stored) throw new AppError("That code has expired. Please ask for a new one.", 400);
 
@@ -142,10 +148,58 @@ export async function verifyEmailCode({ email, code }: EmailOtpVerifyInput) {
   }
 
   await redis.del(emailCodeKey(email), emailTriesKey(email));
-  const emailToken = jwt.sign({ email, type: "email_verified" }, emailProofSecret(), {
+}
+
+/** A short-lived proof that this email address was verified (for /auth/register). */
+function issueEmailProof(email: string): string {
+  return jwt.sign({ email, type: "email_verified" }, emailProofSecret(), {
     expiresIn: EMAIL_PROOF_EXPIRES_IN,
   });
-  return { emailToken };
+}
+
+export async function verifyEmailCode({ email, code }: EmailOtpVerifyInput) {
+  await checkEmailCode(email, code);
+  return { emailToken: issueEmailProof(email) };
+}
+
+// ── Email code login ──────────────────────────────────────────────────────────
+
+/**
+ * Log a customer in with an emailed code (POST /auth/email-login/verify).
+ *
+ * • The email belongs to a customer whose email was proven before → signed in.
+ * • No account has this email → { isNewUser: true, emailToken }; the
+ *   storefront then asks for a name and mobile number and calls
+ *   /auth/register with that emailToken.
+ *
+ * Only a PROVEN email can log in. An email typed into a profile but never
+ * verified could belong to someone else, and must not open that account.
+ * Staff accounts never log in this way: they use the admin panel's password.
+ */
+export async function loginWithEmailCode({ email, code }: EmailOtpVerifyInput) {
+  await checkEmailCode(email, code);
+
+  const user = await User.findOne({ email });
+  if (!user) {
+    return { isNewUser: true as const, emailToken: issueEmailProof(email) };
+  }
+
+  if (user.role !== "customer") {
+    throw new AppError("Staff accounts log in on the admin panel.", 403);
+  }
+  if (user.status === "blocked") throw new AppError("Account has been blocked. Contact support.", 403);
+  if (!user.emailVerified) {
+    throw new AppError(
+      "This email isn't verified on its account yet. Please log in with your mobile number.",
+      409
+    );
+  }
+
+  user.lastLoginAt = new Date();
+  await user.save();
+
+  const tokens = await startSession(String(user._id), user.role);
+  return { user: publicUser(user), ...tokens, isNewUser: false as const };
 }
 
 /** The email address an emailToken proves, or an error if it is not valid. */
@@ -198,7 +252,8 @@ export async function register(input: RegisterInput) {
     name,
     phone,
     email,
-    password: await bcrypt.hash(password, 12),
+    // No password = an OTP-only account (the storefront no longer asks for one).
+    password: password ? await bcrypt.hash(password, 12) : undefined,
     role: "customer",
     // isVerified stays about the phone: an email-verified account whose
     // number was never proven still has its password cleared by the real

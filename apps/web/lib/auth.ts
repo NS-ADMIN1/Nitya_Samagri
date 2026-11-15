@@ -2,8 +2,8 @@
 //
 // Session storage + an authenticated fetch wrapper for the backend API.
 // The backend (backend/src/modules/auth/auth.routes.ts) returns an
-// { accessToken, refreshToken, user } pair from /auth/login, /auth/otp/verify
-// and /auth/refresh. We keep both tokens in localStorage and attach
+// { accessToken, refreshToken, user } pair from /auth/otp/verify,
+// /auth/email-login/verify, /auth/register and /auth/refresh. We keep both tokens in localStorage and attach
 // `Authorization: Bearer <accessToken>` to every request; on a 401 we try
 // POST /auth/refresh once and replay the original request before giving up.
 
@@ -49,6 +49,14 @@ export function getStoredUser(): SessionUser | null {
   if (typeof window === "undefined") return null;
   const raw = localStorage.getItem(USER_KEY);
   return raw ? (JSON.parse(raw) as SessionUser) : null;
+}
+
+// Merge changes into the saved user (e.g. the name a new customer adds right
+// after their first OTP login), keeping the tokens as they are.
+export function updateStoredUser(changes: Partial<SessionUser>) {
+  const current = getStoredUser();
+  if (!current || typeof window === "undefined") return;
+  localStorage.setItem(USER_KEY, JSON.stringify({ ...current, ...changes }));
 }
 
 export function isLoggedIn(): boolean {

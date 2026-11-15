@@ -21,6 +21,10 @@ const router = Router();
 // Sign-up needs a verified mobile (Firebase OTP) or a verified email (code below).
 router.post("/email-otp/send",   validate(EmailOtpSendSchema), authController.sendEmailOtp);
 router.post("/email-otp/verify", validate(EmailOtpVerifySchema), authController.verifyEmailOtp);
+// Storefront "Use Email-ID": the code logs in a customer, or starts a sign-up
+// for an email with no account (the reply then carries an emailToken).
+router.post("/email-login/send",   validate(EmailOtpSendSchema), authController.sendEmailLoginCode);
+router.post("/email-login/verify", validate(EmailOtpVerifySchema), authController.verifyEmailLogin);
 router.post("/register",   validate(RegisterSchema), authController.register);
 router.post("/login",      validate(LoginSchema), authController.login);
 router.post("/otp/verify", validate(OtpVerifySchema), authController.verifyOtp);

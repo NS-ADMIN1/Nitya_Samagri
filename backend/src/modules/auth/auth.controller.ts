@@ -21,6 +21,18 @@ export const verifyEmailOtp = asyncHandler(async (req: Request, res: Response) =
   res.json({ success: true, data });
 });
 
+// POST /api/v1/auth/email-login/send
+export const sendEmailLoginCode = asyncHandler(async (req: Request, res: Response) => {
+  await authService.sendEmailCode(req.body.email, "login");
+  res.json({ success: true, message: "We've sent a 6-digit code to your email." });
+});
+
+// POST /api/v1/auth/email-login/verify
+export const verifyEmailLogin = asyncHandler(async (req: Request, res: Response) => {
+  const data = await authService.loginWithEmailCode(req.body);
+  res.json({ success: true, data });
+});
+
 // POST /api/v1/auth/login
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const data = await authService.login(req.body);

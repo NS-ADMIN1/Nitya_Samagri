@@ -328,7 +328,9 @@ Authorization: Bearer <access_token>
 ```
 POST   /auth/email-otp/send    Email a 6-digit sign-up code
 POST   /auth/email-otp/verify  Check the code, get an emailToken
-POST   /auth/register          Register new user (needs a verified mobile idToken OR an emailToken)
+POST   /auth/email-login/send  Storefront "Use Email-ID": email a 6-digit login code
+POST   /auth/email-login/verify Log in with the code (or get an emailToken for a new email)
+POST   /auth/register          Register new user (needs a verified mobile idToken OR an emailToken; password optional)
 POST   /auth/login             Login with phone + password
 POST   /auth/otp/request       Request OTP (rate limited: 3/10min)
 POST   /auth/otp/verify        Verify OTP and get tokens

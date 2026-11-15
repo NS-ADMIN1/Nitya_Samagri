@@ -4,13 +4,16 @@ import { indianPhone } from "../../utils/validators";
 
 // A new account must prove the mobile number OR the email first:
 //   • idToken    — Firebase ID token from a phone-OTP check
-//   • emailToken — from POST /auth/email-otp/verify (needs `email` too)
+//   • emailToken — from POST /auth/email-otp/verify or /auth/email-login/verify
+//                  (needs `email` too)
+// The storefront is OTP-only, so the password is optional: an account
+// created without one logs in with a mobile OTP or an emailed code.
 export const RegisterSchema = z
   .object({
     name:       z.string().min(2).max(60),
     phone:      indianPhone(),
     email:      z.string().trim().toLowerCase().email().optional(),
-    password:   z.string().min(8).max(72),
+    password:   z.string().min(8).max(72).optional(),
     idToken:    z.string().min(1).optional(),
     emailToken: z.string().min(1).optional(),
   })
