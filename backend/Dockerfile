@@ -98,3 +98,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
 
 ENTRYPOINT ["./entrypoint.sh"]
 CMD ["node", "dist/server.js"]
+
