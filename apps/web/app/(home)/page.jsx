@@ -2,6 +2,7 @@
 
 // apps/web/app/(home)/page.jsx — storefront homepage.
 //
+//
 // The page only loads data and arranges sections; each section lives in
 // components/home. Header, footer and the mobile bottom bar come from
 // app/layout.tsx. Every section that depends on store data hides itself
