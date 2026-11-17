@@ -18,9 +18,9 @@ async function seed() {
   const existingAdmin = await User.findOne({ phone: adminPhone });
   if (!existingAdmin) {
     await User.create({
-      name: "Admin",
+      name: "Super_Admin",
       phone: adminPhone,
-      email: "admin@adminns.in",
+      email: "superadmin@adminns.in",
       password: await bcrypt.hash("changeme123", 12),
       role: "super_admin",
       isVerified: true,
