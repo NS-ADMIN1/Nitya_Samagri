@@ -9,6 +9,7 @@
 
 import useSWR, { mutate } from "swr";
 import { api } from "./api";
+import { isStaffEmail } from "./adminAuth";
 
 export interface PermissionDef {
   key: string;
@@ -62,11 +63,9 @@ export interface MemberFormValues {
   /** Custom role _id, or "" for none. */
   roleTemplate: string;
   permissions: string[];
-  /** Only when adding; empty = the API makes a temporary password. */
-  password: string;
 }
 
-export const EMPTY_MEMBER: MemberFormValues = { name: "", email: "", phone: "+91", role: "support", roleTemplate: "", permissions: [], password: "" };
+export const EMPTY_MEMBER: MemberFormValues = { name: "", email: "", phone: "+91", role: "support", roleTemplate: "", permissions: [] };
 
 export type MemberErrors = Partial<Record<keyof MemberFormValues, string>>;
 
@@ -75,26 +74,23 @@ export function validateMember(v: MemberFormValues, adding: boolean): MemberErro
   const errors: MemberErrors = {};
   if (v.name.trim().length < 2) errors.name = "Enter the person's full name";
   if (adding) {
-    if (!/^[^\s@]+@adminns\.in$/i.test(v.email.trim())) errors.email = "Use a staff email ending in @adminns.in";
+    if (!isStaffEmail(v.email)) errors.email = "Use a staff email ending in @nityasamagri.in or @adminns.in";
     if (!/^\+91[6-9]\d{9}$/.test(v.phone.trim())) errors.phone = "Enter +91 followed by the 10-digit mobile number";
-    if (v.password && (v.password.length < 8 || v.password.length > 72)) errors.password = "Use at least 8 characters, or leave it empty";
   }
   return errors;
 }
 
-/** Adds a staff account. Returns the temporary password when the API generated one (shown once). */
-export async function addMember(v: MemberFormValues): Promise<string | undefined> {
-  const res = await api.post<{ data: { temporaryPassword?: string } }>(MEMBERS, {
+/** Adds a staff account. There is no password: they sign in with an emailed code or a mobile OTP. */
+export async function addMember(v: MemberFormValues): Promise<void> {
+  await api.post(MEMBERS, {
     name: v.name.trim(),
     email: v.email.trim().toLowerCase(),
     phone: v.phone.trim(),
     role: v.role,
     roleTemplate: v.roleTemplate || undefined,
     permissions: v.permissions,
-    password: v.password || undefined,
   });
   await mutate(MEMBERS);
-  return res.data.temporaryPassword;
 }
 
 export async function updateMember(id: string, v: MemberFormValues): Promise<void> {

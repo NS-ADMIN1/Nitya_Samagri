@@ -33,9 +33,24 @@ export const verifyEmailLogin = asyncHandler(async (req: Request, res: Response)
   res.json({ success: true, data });
 });
 
-// POST /api/v1/auth/login
-export const login = asyncHandler(async (req: Request, res: Response) => {
-  const data = await authService.login(req.body);
+// POST /api/v1/auth/staff/email-code/send
+export const sendStaffEmailCode = asyncHandler(async (req: Request, res: Response) => {
+  await authService.sendStaffEmailCode(req.body.email);
+  res.json({
+    success: true,
+    message: "If this email belongs to a staff account, we've sent it a 6-digit sign-in code.",
+  });
+});
+
+// POST /api/v1/auth/staff/email-code/verify
+export const verifyStaffEmailCode = asyncHandler(async (req: Request, res: Response) => {
+  const data = await authService.loginStaffWithEmailCode(req.body);
+  res.json({ success: true, data });
+});
+
+// POST /api/v1/auth/staff/otp/verify
+export const verifyStaffOtp = asyncHandler(async (req: Request, res: Response) => {
+  const data = await authService.loginStaffWithOtp(req.body.idToken);
   res.json({ success: true, data });
 });
 

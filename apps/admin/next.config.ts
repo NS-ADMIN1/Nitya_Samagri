@@ -30,6 +30,14 @@ const nextConfig: NextConfig = {
     // new build arg; set NEXT_PUBLIC_CHAT_URL to point somewhere else.
     NEXT_PUBLIC_CHAT_URL:  process.env.NEXT_PUBLIC_CHAT_URL
                            || (process.env.NODE_ENV === "production" ? "https://chat.nityasamagri.in" : "http://localhost:5000"),
+    // Firebase web config for staff mobile-OTP sign-in (lib/firebase.ts).
+    // Same Firebase project as the storefront and the backend.
+    NEXT_PUBLIC_FIREBASE_API_KEY:             process.env.NEXT_PUBLIC_FIREBASE_API_KEY             || "",
+    NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN:         process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN         || "",
+    NEXT_PUBLIC_FIREBASE_PROJECT_ID:          process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID          || "",
+    NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET:      process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET      || "",
+    NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || "",
+    NEXT_PUBLIC_FIREBASE_APP_ID:              process.env.NEXT_PUBLIC_FIREBASE_APP_ID              || "",
   },
 
   // ── Strict security — admin must not be iframe-able ───────────────────────
@@ -46,11 +54,14 @@ const nextConfig: NextConfig = {
             key:   "Content-Security-Policy",
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+              // Firebase mobile OTP (lib/firebase.ts) needs Google's reCAPTCHA
+              // script + frame and Firebase Auth's servers.
+              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.google.com https://www.gstatic.com https://apis.google.com",
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
               "font-src 'self' https://fonts.gstatic.com",
               "img-src 'self' data: blob: https:",
-              "connect-src 'self' https://api.adminns.in wss://api.adminns.in https://chat.nityasamagri.in",
+              "connect-src 'self' https://api.adminns.in wss://api.adminns.in https://chat.nityasamagri.in https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.google.com",
+              "frame-src https://www.google.com https://*.firebaseapp.com",
               "frame-ancestors 'none'",
             ].join("; "),
           },

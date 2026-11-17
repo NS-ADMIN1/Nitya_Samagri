@@ -1,7 +1,11 @@
 // src/modules/auth/auth.service.ts
 //
-// Sign-up, login (password or phone OTP), sessions and the signed-in
-// person's own profile.
+// Sign-up, login (phone OTP or emailed code — there is no password login),
+// sessions and the signed-in person's own profile.
+//
+// Staff (admin panel) sign in with an emailed code sent to an
+// @nityasamagri.in / @adminns.in address, or with a Firebase phone OTP.
+// Staff never sign in on the storefront, and customers never on the admin panel.
 //
 // Sessions: a short-lived access token (15 min) plus a refresh token that
 // is also kept in Redis. Deleting the Redis copy (revokeSessions) is how a
@@ -17,16 +21,16 @@ import { effectivePermissions } from "../../config/permissions";
 import { sendEmail } from "../../integrations/mail";
 import { AppError } from "../../utils/AppError";
 import { logger } from "../../utils/logger";
-import { EmailOtpVerifyInput, LoginInput, RegisterInput, UpdateProfileInput } from "./auth.schema";
+import { isStaffEmail } from "../../utils/validators";
+import { EmailOtpVerifyInput, RegisterInput, StaffEmailCodeVerifyInput, UpdateProfileInput } from "./auth.schema";
 
-const MAX_LOGIN_ATTEMPTS = 5;
-const LOGIN_ATTEMPT_WINDOW_SECONDS = 15 * 60;
-const LOGIN_LOCKOUT_SECONDS = 15 * 60;
 const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
 const WELCOME_POINTS = 100;
 
-/** Roles that sign in to the admin panel with an @adminns.in email. */
+/** Roles that sign in to the admin panel (and so never on the storefront). */
 const STAFF_LOGIN_ROLES = ["admin", "super_admin", "order_manager", "warehouse", "support"];
+
+const isStaffRole = (role: string) => STAFF_LOGIN_ROLES.includes(role);
 
 const refreshKey = (userId: string) => `refresh:${userId}`;
 
@@ -69,10 +73,15 @@ const EMAIL_CODE_MAX_SENDS      = 5;       // per email address…
 const EMAIL_CODE_SENDS_WINDOW   = 60 * 60; // …per hour
 const EMAIL_PROOF_EXPIRES_IN    = "30m";
 
-const emailCodeKey  = (email: string) => `email_otp:${email}`;
-const emailTriesKey = (email: string) => `email_otp_tries:${email}`;
-const emailWaitKey  = (email: string) => `email_otp_wait:${email}`;
-const emailSendsKey = (email: string) => `email_otp_sends:${email}`;
+// Customer codes and staff codes live under separate Redis keys, so a code
+// sent for the storefront can never be used on the admin panel, or the reverse.
+type CodeScope = "customer" | "staff";
+const scopePrefix = (scope: CodeScope) => (scope === "staff" ? "staff_" : "");
+
+const emailCodeKey  = (email: string, scope: CodeScope = "customer") => `${scopePrefix(scope)}email_otp:${email}`;
+const emailTriesKey = (email: string, scope: CodeScope = "customer") => `${scopePrefix(scope)}email_otp_tries:${email}`;
+const emailWaitKey  = (email: string, scope: CodeScope = "customer") => `${scopePrefix(scope)}email_otp_wait:${email}`;
+const emailSendsKey = (email: string, scope: CodeScope = "customer") => `${scopePrefix(scope)}email_otp_sends:${email}`;
 
 const hashEmailCode = (email: string, code: string) =>
   crypto.createHash("sha256").update(`${email}:${code}`).digest("hex");
@@ -83,47 +92,63 @@ const emailProofSecret = () =>
   crypto.createHmac("sha256", env.JWT_SECRET).update("email-verification").digest("hex");
 
 /**
- * Email a 6-digit code. "signup" (POST /auth/email-otp/send) refuses an
- * email that already has an account; "login" (POST /auth/email-login/send)
- * sends to any address, since the same code then logs in or starts a sign-up.
+ * Email a 6-digit code.
+ * • "signup" (POST /auth/email-otp/send) refuses an email that already has an account.
+ * • "login"  (POST /auth/email-login/send) sends to any address, since the
+ *   same code then logs in or starts a sign-up.
+ * • "staff"  (POST /auth/staff/email-code/send) is the admin panel's sign-in
+ *   code; see sendStaffEmailCode.
  */
-export async function sendEmailCode(email: string, purpose: "signup" | "login" = "signup"): Promise<void> {
+export async function sendEmailCode(email: string, purpose: "signup" | "login" | "staff" = "signup"): Promise<void> {
+  const scope: CodeScope = purpose === "staff" ? "staff" : "customer";
+
   if (env.NODE_ENV !== "development" && (!env.GMAIL_USER || !env.GMAIL_APP_PASSWORD)) {
-    throw new AppError("Email verification is not available right now. Please verify with your mobile number.", 503);
+    throw new AppError(
+      scope === "staff"
+        ? "Email sign-in is not available right now. Please sign in with your mobile number."
+        : "Email verification is not available right now. Please verify with your mobile number.",
+      503
+    );
   }
   if (purpose === "signup" && (await User.exists({ email }))) throw new AppError("Email already registered", 409);
 
   // One code per 30 seconds…
-  const waitSet = await redis.set(emailWaitKey(email), "1", "EX", EMAIL_CODE_RESEND_SECONDS, "NX");
+  const waitSet = await redis.set(emailWaitKey(email, scope), "1", "EX", EMAIL_CODE_RESEND_SECONDS, "NX");
   if (!waitSet) {
-    const ttl = await redis.ttl(emailWaitKey(email));
+    const ttl = await redis.ttl(emailWaitKey(email, scope));
     throw new AppError(`Please wait ${Math.max(1, ttl)} seconds before asking for a new code.`, 429);
   }
   // …and a few per hour, so nobody can flood an inbox.
-  const sends = await redis.incr(emailSendsKey(email));
-  if (sends === 1) await redis.expire(emailSendsKey(email), EMAIL_CODE_SENDS_WINDOW);
+  const sends = await redis.incr(emailSendsKey(email, scope));
+  if (sends === 1) await redis.expire(emailSendsKey(email, scope), EMAIL_CODE_SENDS_WINDOW);
   if (sends > EMAIL_CODE_MAX_SENDS) {
     throw new AppError("Too many codes sent to this email. Please try again in an hour.", 429);
   }
 
   const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
-  await redis.setex(emailCodeKey(email), EMAIL_CODE_TTL_SECONDS, hashEmailCode(email, code));
-  await redis.del(emailTriesKey(email));
+  await redis.setex(emailCodeKey(email, scope), EMAIL_CODE_TTL_SECONDS, hashEmailCode(email, code));
+  await redis.del(emailTriesKey(email, scope));
 
+  const what = scope === "staff" ? "admin panel sign-in code" : "verification code";
   try {
     await sendEmail({
       to: email,
-      subject: `${code} is your Nitya Samagri verification code`,
-      text: `Your Nitya Samagri verification code is ${code}. It expires in 10 minutes. If you did not ask for it, you can ignore this email.`,
+      subject: `${code} is your Nitya Samagri ${what}`,
+      text: `Your Nitya Samagri ${what} is ${code}. It expires in 10 minutes. If you did not ask for it, you can ignore this email.`,
       html:
-        `<p>Your Nitya Samagri verification code is:</p>` +
+        `<p>Your Nitya Samagri ${what} is:</p>` +
         `<p style="font-size:28px;font-weight:700;letter-spacing:6px;color:#071C42">${code}</p>` +
         `<p>It expires in 10 minutes. If you did not ask for it, you can ignore this email.</p>`,
     });
   } catch (err) {
-    await redis.del(emailCodeKey(email), emailWaitKey(email));
-    logger.error(`Sign-up code email to ${email} failed: ${err instanceof Error ? err.message : err}`);
-    throw new AppError("We couldn't send the email. Please try again or verify with your mobile number.", 502);
+    await redis.del(emailCodeKey(email, scope), emailWaitKey(email, scope));
+    logger.error(`${scope === "staff" ? "Staff sign-in" : "Sign-up"} code email to ${email} failed: ${err instanceof Error ? err.message : err}`);
+    throw new AppError(
+      scope === "staff"
+        ? "We couldn't send the email. Please try again or sign in with your mobile number."
+        : "We couldn't send the email. Please try again or verify with your mobile number.",
+      502
+    );
   }
 
   // In development sendEmail() only logs, so show the code in the log.
@@ -131,14 +156,14 @@ export async function sendEmailCode(email: string, purpose: "signup" | "login" =
 }
 
 /** Check an emailed code; a correct code is used up. Throws on a wrong, expired or over-tried code. */
-async function checkEmailCode(email: string, code: string): Promise<void> {
-  const stored = await redis.get(emailCodeKey(email));
+async function checkEmailCode(email: string, code: string, scope: CodeScope = "customer"): Promise<void> {
+  const stored = await redis.get(emailCodeKey(email, scope));
   if (!stored) throw new AppError("That code has expired. Please ask for a new one.", 400);
 
-  const tries = await redis.incr(emailTriesKey(email));
-  if (tries === 1) await redis.expire(emailTriesKey(email), EMAIL_CODE_TTL_SECONDS);
+  const tries = await redis.incr(emailTriesKey(email, scope));
+  if (tries === 1) await redis.expire(emailTriesKey(email, scope), EMAIL_CODE_TTL_SECONDS);
   if (tries > EMAIL_CODE_MAX_TRIES) {
-    await redis.del(emailCodeKey(email), emailTriesKey(email));
+    await redis.del(emailCodeKey(email, scope), emailTriesKey(email, scope));
     throw new AppError("Too many wrong codes. Please ask for a new one.", 429);
   }
 
@@ -147,7 +172,7 @@ async function checkEmailCode(email: string, code: string): Promise<void> {
     throw new AppError("That code is incorrect.", 400);
   }
 
-  await redis.del(emailCodeKey(email), emailTriesKey(email));
+  await redis.del(emailCodeKey(email, scope), emailTriesKey(email, scope));
 }
 
 /** A short-lived proof that this email address was verified (for /auth/register). */
@@ -174,7 +199,7 @@ export async function verifyEmailCode({ email, code }: EmailOtpVerifyInput) {
  *
  * Only a PROVEN email can log in. An email typed into a profile but never
  * verified could belong to someone else, and must not open that account.
- * Staff accounts never log in this way: they use the admin panel's password.
+ * Staff accounts never log in this way: they sign in on the admin panel.
  */
 export async function loginWithEmailCode({ email, code }: EmailOtpVerifyInput) {
   await checkEmailCode(email, code);
@@ -268,59 +293,67 @@ export async function register(input: RegisterInput) {
   return { user: publicUser(user), ...tokens };
 }
 
-// ── Password login ────────────────────────────────────────────────────────────
+// ── Staff login (admin panel) ─────────────────────────────────────────────────
+//
+// OTP only — staff have no passwords. Only an existing, active staff account
+// can sign in; nothing is ever created from the admin panel.
 
-export async function login(input: LoginInput) {
-  const identifier   = input.phone || input.email!.toLowerCase();
-  const isStaffLogin = !!input.email;
+/** The staff account (any status) with this email or phone, or null. */
+async function findStaff(query: { email: string } | { phone: string }) {
+  const user = await User.findOne(query);
+  if (!user || !isStaffRole(user.role)) return null;
+  return user;
+}
 
-  // Lock-out after repeated wrong passwords, counted per phone/email
-  const lockKey = `login_lock:${identifier}`;
-  const failKey = `login_fails:${identifier}`;
-
-  if (await redis.get(lockKey)) {
-    const ttl = await redis.ttl(lockKey);
-    throw new AppError(
-      `Too many failed login attempts. Please try again in ${Math.max(1, Math.ceil(ttl / 60))} minute(s).`,
-      429
-    );
-  }
-
-  async function fail(message = "Invalid credentials"): Promise<never> {
-    const fails = await redis.incr(failKey);
-    if (fails === 1) await redis.expire(failKey, LOGIN_ATTEMPT_WINDOW_SECONDS);
-
-    if (fails >= MAX_LOGIN_ATTEMPTS) {
-      await redis.setex(lockKey, LOGIN_LOCKOUT_SECONDS, "1");
-      await redis.del(failKey);
-      throw new AppError(
-        `Too many failed login attempts. Please try again in ${Math.ceil(LOGIN_LOCKOUT_SECONDS / 60)} minute(s).`,
-        429
-      );
-    }
-    throw new AppError(message, 401);
-  }
-
-  const user = await User.findOne(isStaffLogin ? { email: identifier } : { phone: identifier }).select("+password");
-
-  if (!user) return fail();
-  if (user.status === "blocked") throw new AppError("Account has been blocked. Contact support.", 403);
-  if (isStaffLogin && !STAFF_LOGIN_ROLES.includes(user.role)) {
-    return fail("This account is not authorized for staff login.");
-  }
-  if (!user.password) {
-    return fail("This account uses OTP login. Please log in with an OTP instead of a password.");
-  }
-  if (!(await bcrypt.compare(input.password, user.password))) return fail();
-
-  await redis.del(failKey);
-  await redis.del(lockKey);
-
-  const tokens = await startSession(String(user._id), user.role);
+async function startStaffSession(user: IUser) {
+  if (user.status !== "active") throw new AppError("This staff account has been blocked. Contact your Super Admin.", 403);
   user.lastLoginAt = new Date();
   await user.save();
-
+  const tokens = await startSession(String(user._id), user.role);
   return { user: publicUser(user), ...tokens };
+}
+
+/**
+ * POST /auth/staff/email-code/send — email a sign-in code to a staff address.
+ *
+ * The reply is the same whether or not a staff account has this email, so
+ * the form can't be used to find out who works here. A code is only really
+ * sent to an active staff account.
+ */
+export async function sendStaffEmailCode(email: string): Promise<void> {
+  if (!isStaffEmail(email)) {
+    throw new AppError("Staff email must end in @nityasamagri.in or @adminns.in", 400);
+  }
+  const staff = await findStaff({ email });
+  if (!staff || staff.status !== "active") {
+    logger.warn(`Staff sign-in code asked for ${email}, which is not an active staff account, so no email was sent.`);
+    return;
+  }
+  await sendEmailCode(email, "staff");
+}
+
+/** POST /auth/staff/email-code/verify — sign a staff member in with the emailed code. */
+export async function loginStaffWithEmailCode({ email, code }: StaffEmailCodeVerifyInput) {
+  await checkEmailCode(email, code, "staff");
+
+  const staff = await findStaff({ email });
+  if (!staff) throw new AppError("This email is not registered for admin panel access.", 403);
+  return startStaffSession(staff);
+}
+
+/**
+ * POST /auth/staff/otp/verify — sign a staff member in with a Firebase
+ * phone-OTP token. The number must belong to an existing staff account.
+ */
+export async function loginStaffWithOtp(idToken: string) {
+  const { phone, firebaseUid } = await verifyOtpToken(idToken);
+
+  const staff = await findStaff({ phone });
+  if (!staff) throw new AppError("This mobile number is not registered for admin panel access.", 403);
+
+  staff.firebaseUid = firebaseUid;
+  staff.isVerified = true;
+  return startStaffSession(staff);
 }
 
 // ── Phone OTP login ───────────────────────────────────────────────────────────
@@ -350,6 +383,8 @@ export async function loginWithOtp(idToken: string) {
       name: "New User",
     });
   } else {
+    // Staff sign in on the admin panel only — a storefront token must never carry a staff role.
+    if (isStaffRole(user.role)) throw new AppError("Staff accounts sign in on the admin panel.", 403);
     if (user.status === "blocked") throw new AppError("Account has been blocked. Contact support.", 403);
 
     if (!user.isVerified && user.password) user.password = undefined;

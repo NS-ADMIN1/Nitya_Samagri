@@ -20,8 +20,8 @@ interface MemberFormProps {
   member?: Member | null;
   catalog?: PermissionCatalog;
   roles: CustomRole[];
-  /** `temporaryPassword` is set when a new account got an auto-made password. */
-  onDone: (result?: { email: string; temporaryPassword: string }) => void;
+  /** `addedEmail` is set when a new account was just created. */
+  onDone: (addedEmail?: string) => void;
   onCancel: () => void;
 }
 
@@ -29,7 +29,7 @@ export default function MemberForm({ member, catalog, roles, onDone, onCancel }:
   const adding = !member;
   const [values, setValues] = useState<MemberFormValues>(
     member
-      ? { name: member.name, email: member.email || "", phone: member.phone || "", role: member.role, roleTemplate: member.roleTemplate?._id || "", permissions: member.permissions || [], password: "" }
+      ? { name: member.name, email: member.email || "", phone: member.phone || "", role: member.role, roleTemplate: member.roleTemplate?._id || "", permissions: member.permissions || [] }
       : { ...EMPTY_MEMBER, permissions: catalog?.defaultsByRole[EMPTY_MEMBER.role] || [] },
   );
   const [showErrors, setShowErrors] = useState(false);
@@ -63,8 +63,8 @@ export default function MemberForm({ member, catalog, roles, onDone, onCancel }:
         await updateMember(member._id, values);
         onDone();
       } else {
-        const temporaryPassword = await addMember(values);
-        onDone(temporaryPassword ? { email: values.email.trim().toLowerCase(), temporaryPassword } : undefined);
+        await addMember(values);
+        onDone(values.email.trim().toLowerCase());
       }
     } catch (err) {
       setSaveError(errorMessage(err, "saving team members"));
@@ -75,7 +75,7 @@ export default function MemberForm({ member, catalog, roles, onDone, onCancel }:
 
   return (
     <Card className="p-[22px]">
-      <CardHeader title={member ? `Edit ${member.name}` : "Add team member"} subtitle={member ? member.email : "They sign in with their staff email and password"} />
+      <CardHeader title={member ? `Edit ${member.name}` : "Add team member"} subtitle={member ? member.email : "They sign in with a code sent to their staff email, or an OTP on their mobile"} />
       <form onSubmit={submit} className="flex flex-col gap-4">
         {saveError && <Notice tone="error">{saveError}</Notice>}
 
@@ -85,14 +85,11 @@ export default function MemberForm({ member, catalog, roles, onDone, onCancel }:
           </Field>
           {adding && (
             <>
-              <Field id="m-email" label="Staff email" helper="Must end in @adminns.in" error={shown.email}>
-                <Input id="m-email" type="email" value={values.email} onChange={(e) => set("email", e.target.value)} placeholder="priya@adminns.in" invalid={!!shown.email} />
+              <Field id="m-email" label="Staff email" helper="Must end in @nityasamagri.in or @adminns.in" error={shown.email}>
+                <Input id="m-email" type="email" value={values.email} onChange={(e) => set("email", e.target.value)} placeholder="priya@nityasamagri.in" invalid={!!shown.email} />
               </Field>
-              <Field id="m-phone" label="Mobile number" helper="+91 and 10 digits, no spaces" error={shown.phone}>
+              <Field id="m-phone" label="Mobile number" helper="+91 and 10 digits, no spaces. They can sign in with an OTP on it." error={shown.phone}>
                 <Input id="m-phone" type="tel" value={values.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+919876543210" invalid={!!shown.phone} />
-              </Field>
-              <Field id="m-password" label="Password (optional)" helper="Leave empty and a temporary one is made for you" error={shown.password}>
-                <Input id="m-password" type="text" autoComplete="off" value={values.password} onChange={(e) => set("password", e.target.value)} invalid={!!shown.password} />
               </Field>
             </>
           )}

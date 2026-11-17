@@ -2,49 +2,174 @@
 
 // apps/admin/app/login/page.tsx
 //
-// Staff sign-in: @adminns.in email + password, checked by POST /auth/login
-// (see lib/adminAuth.ts). Already signed-in staff go straight to the
-// dashboard.
+// Staff sign-in. OTP only, with no passwords (see lib/adminAuth.ts):
+//   • Email  — staff email ending in @nityasamagri.in or @adminns.in → a
+//              6-digit code by email → signed in.
+//   • Mobile — staff mobile number → Firebase SMS OTP → signed in.
+// Only existing staff accounts get in. Already signed-in staff go straight
+// to the dashboard.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import type { ConfirmationResult } from "firebase/auth";
 import Button from "../../components/ui/Button";
 import { Field, Input } from "../../components/ui/Field";
 import Notice from "../../components/ui/Notice";
 import { BRAND } from "../../lib/theme";
-import { adminLogin, isAdminAuthed } from "../../lib/adminAuth";
+import {
+  isAdminAuthed,
+  isStaffEmail,
+  sendStaffEmailCode,
+  toStaffPhone,
+  verifyStaffEmailCode,
+  verifyStaffPhoneOtp,
+} from "../../lib/adminAuth";
+import { isFirebaseConfigured, sendFirebaseOtp, signOutFirebase } from "../../lib/firebase";
+
+type Method = "email" | "phone";
+type Step = "enter" | "code";
+
+const RESEND_WAIT_SECONDS = 30;
+const RECAPTCHA_CONTAINER_ID = "ns-admin-recaptcha";
 
 export default function AdminLoginPage() {
   const router = useRouter();
+  const [method, setMethod] = useState<Method>("email");
+  const [step, setStep] = useState<Step>("enter");
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [phone, setPhone] = useState(""); // 10 digits, no +91
+  const [code, setCode] = useState("");
+  const [resendIn, setResendIn] = useState(0);
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Firebase's handle between sending the SMS and checking the code.
+  const confirmationRef = useRef<ConfirmationResult | null>(null);
+  // Stops a second check of the same code (auto-check + button press).
+  const checkingRef = useRef(false);
 
   // If a session already exists, skip straight to the dashboard.
   useEffect(() => {
     if (isAdminAuthed()) router.replace("/dashboard");
   }, [router]);
 
-  const submit = async (e: { preventDefault: () => void }) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (resendIn <= 0) return undefined;
+    const timer = setInterval(() => setResendIn((s) => s - 1), 1000);
+    return () => clearInterval(timer);
+  }, [resendIn]);
+
+  const switchMethod = (next: Method) => {
+    if (next === method || loading) return;
+    setMethod(next);
+    setStep("enter");
+    setCode("");
     setError("");
+    setInfo("");
+    setResendIn(0);
+    confirmationRef.current = null;
+  };
 
-    if (!email.trim()) return setError("Enter your staff email.");
-    if (!email.toLowerCase().trim().endsWith("@adminns.in")) return setError("Staff sign-in needs an email ending in @adminns.in.");
-    if (password.length < 6) return setError("Enter your password (at least 6 characters).");
+  const backToEnter = () => {
+    setStep("enter");
+    setCode("");
+    setError("");
+    setInfo("");
+  };
 
+  // ── Step 1: send the code ──────────────────────────────────────────────────
+
+  const sendCode = async () => {
+    setError("");
+    setInfo("");
+
+    if (method === "email") {
+      if (!email.trim()) return setError("Enter your staff email.");
+      if (!isStaffEmail(email)) return setError("Use your staff email ending in @nityasamagri.in or @adminns.in.");
+      setLoading(true);
+      try {
+        await sendStaffEmailCode(email);
+        setInfo(`If ${email.trim().toLowerCase()} is a staff account, a 6-digit code is on its way. It expires in 10 minutes.`);
+        setCode("");
+        setStep("code");
+        setResendIn(RESEND_WAIT_SECONDS);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "We couldn't send the code. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    const e164 = toStaffPhone(phone);
+    if (!e164) return setError("Enter a valid 10-digit mobile number.");
+    if (!isFirebaseConfigured) return setError("Mobile sign-in isn't set up on this server yet. Please sign in with your staff email.");
     setLoading(true);
     try {
-      await adminLogin(email.trim(), password);
-      router.push("/dashboard");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Wrong email or password.");
+      confirmationRef.current = await sendFirebaseOtp(e164, RECAPTCHA_CONTAINER_ID);
+      setInfo(`We've sent an OTP to +91 ${e164.slice(3, 8)} ${e164.slice(8)}.`);
+      setCode("");
+      setStep("code");
+      setResendIn(RESEND_WAIT_SECONDS);
+    } catch {
+      setError("We couldn't send the OTP. Please check the number and try again.");
     } finally {
       setLoading(false);
     }
   };
+
+  // ── Step 2: check the code ─────────────────────────────────────────────────
+
+  const checkCode = async (value: string) => {
+    if (checkingRef.current) return;
+    if (!/^\d{6}$/.test(value)) return setError("Enter the 6-digit code.");
+
+    checkingRef.current = true;
+    setError("");
+    setLoading(true);
+    try {
+      if (method === "email") {
+        await verifyStaffEmailCode(email, value);
+      } else {
+        if (!confirmationRef.current) throw new Error("Please ask for a new OTP.");
+        let idToken: string;
+        try {
+          const credential = await confirmationRef.current.confirm(value);
+          idToken = await credential.user.getIdToken();
+        } catch {
+          throw new Error("That OTP is incorrect or has expired. Please try again.");
+        }
+        try {
+          await verifyStaffPhoneOtp(idToken);
+        } finally {
+          await signOutFirebase();
+        }
+      }
+      router.push("/dashboard");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "We couldn't sign you in. Please try again.");
+      setCode("");
+    } finally {
+      checkingRef.current = false;
+      setLoading(false);
+    }
+  };
+
+  const onCodeChange = (raw: string) => {
+    const digits = raw.replace(/\D/g, "").slice(0, 6);
+    setCode(digits);
+    if (digits.length === 6) void checkCode(digits);
+  };
+
+  const submit = (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    if (step === "enter") void sendCode();
+    else void checkCode(code);
+  };
+
+  const sentTo = method === "email" ? email.trim().toLowerCase() : `+91 ${phone}`;
 
   return (
     <div className="flex min-h-screen flex-col bg-offwhite font-sans text-navy lg:flex-row">
@@ -72,23 +197,112 @@ export default function AdminLoginPage() {
         <form onSubmit={submit} className="flex w-full max-w-[400px] flex-col gap-5" noValidate>
           <div>
             <h1 className="font-sans text-[28px] font-bold tracking-[-0.02em] text-navy">Sign in</h1>
-            <p className="mt-1.5 text-sm text-slate">Use your staff email ending in @adminns.in</p>
+            <p className="mt-1.5 text-sm text-slate">
+              {step === "enter" ? "We'll send you a one-time code. No password needed." : `Enter the 6-digit code sent to ${sentTo}`}
+            </p>
           </div>
 
-          <Field id="login-email" label="Staff email">
-            <Input id="login-email" type="email" autoComplete="username" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@adminns.in" />
-          </Field>
-          <Field id="login-password" label="Password">
-            <Input id="login-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" />
-          </Field>
+          {step === "enter" && (
+            <div role="tablist" aria-label="Sign in with" className="grid grid-cols-2 gap-1 rounded-[12px] border border-line bg-white p-1">
+              {(
+                [
+                  ["email", "Staff email"],
+                  ["phone", "Mobile number"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={method === value}
+                  onClick={() => switchMethod(value)}
+                  className={`h-10 rounded-[9px] text-sm font-semibold transition-colors ${
+                    method === value ? "bg-navy text-white" : "text-slate hover:bg-mist hover:text-navy"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
 
+          {step === "enter" && method === "email" && (
+            <Field id="login-email" label="Staff email" helper="Must end in @nityasamagri.in or @adminns.in">
+              <Input
+                id="login-email"
+                type="email"
+                autoComplete="username"
+                autoFocus
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@nityasamagri.in"
+              />
+            </Field>
+          )}
+
+          {step === "enter" && method === "phone" && (
+            <Field id="login-phone" label="Mobile number" helper="The number on your staff account">
+              <Input
+                id="login-phone"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="tel-national"
+                autoFocus
+                prefix="+91"
+                maxLength={10}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                placeholder="98765 43210"
+              />
+            </Field>
+          )}
+
+          {step === "code" && (
+            <Field id="login-code" label={method === "email" ? "Email code" : "OTP"}>
+              <input
+                id="login-code"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                maxLength={6}
+                value={code}
+                onChange={(e) => onCodeChange(e.target.value)}
+                placeholder="••••••"
+                disabled={loading}
+                className="h-14 w-full rounded-[10px] border border-field bg-white px-3 text-center font-sans text-2xl font-bold tracking-[0.5em] text-navy outline-none placeholder:text-field focus:border-navy disabled:bg-mist"
+              />
+            </Field>
+          )}
+
+          {info && !error && <Notice tone="info">{info}</Notice>}
           {error && <Notice tone="error">{error}</Notice>}
 
           <Button type="submit" loading={loading} fullWidth>
-            Sign in
+            {step === "enter" ? (method === "email" ? "Send code" : "Send OTP") : "Sign in"}
           </Button>
 
-          <p className="text-[13px] leading-relaxed text-slate">Forgot your password? Ask your Super Admin for help.</p>
+          {step === "code" && (
+            <div className="flex items-center justify-between text-[13px] text-slate">
+              <button type="button" onClick={backToEnter} disabled={loading} className="font-semibold text-navy underline">
+                Change {method === "email" ? "email" : "number"}
+              </button>
+              {resendIn > 0 ? (
+                <span>
+                  Resend in <strong className="text-navy">0:{String(resendIn).padStart(2, "0")}</strong>
+                </span>
+              ) : (
+                <button type="button" onClick={() => void sendCode()} disabled={loading} className="font-semibold text-navy underline">
+                  Resend {method === "email" ? "code" : "OTP"}
+                </button>
+              )}
+            </div>
+          )}
+
+          <p className="text-[13px] leading-relaxed text-slate">Can&apos;t sign in? Ask your Super Admin to check your staff email and mobile number.</p>
+
+          {/* Firebase's invisible reCAPTCHA lives here (mobile OTP only). */}
+          <div id={RECAPTCHA_CONTAINER_ID} />
         </form>
       </div>
     </div>

@@ -1,7 +1,7 @@
 // src/modules/team/team.schema.ts
 import { z } from "zod";
 import { isValidPermission } from "../../config/permissions";
-import { indianPhone, objectId } from "../../utils/validators";
+import { indianPhone, objectId, staffEmail } from "../../utils/validators";
 
 export const STAFF_ROLES = ["admin", "super_admin", "order_manager", "warehouse", "pandit", "support"] as const;
 
@@ -24,15 +24,12 @@ export const RoleUpdateSchema = z.object({
 // ── Members ───────────────────────────────────────────────────────────────────
 export const MemberCreateSchema = z.object({
   name:  z.string().min(2).max(60),
-  email: z
-    .string()
-    .email()
-    .refine((e) => e.toLowerCase().endsWith("@adminns.in"), { message: "Staff accounts must use an @adminns.in email" }),
+  email:        staffEmail(),                       // @nityasamagri.in or @adminns.in
   phone:        indianPhone(),
   role:         z.enum(STAFF_ROLES),
   roleTemplate: objectId().optional(),              // Role used to prefill permissions
   permissions:  permissionList().default([]),
-  password:     z.string().min(8).max(72).optional(), // a temporary one is generated if left out
+  // No password: staff sign in with an emailed code or a mobile OTP.
 });
 
 export const MemberUpdateSchema = z.object({

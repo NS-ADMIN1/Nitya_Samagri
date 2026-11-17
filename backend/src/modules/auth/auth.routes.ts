@@ -1,6 +1,7 @@
 // src/modules/auth/auth.routes.ts
 //
-// Sign-up, login, sessions and the signed-in person's own profile.
+// Sign-up, login (OTP / emailed code only), sessions and the signed-in
+// person's own profile.
 // (The admin customer list at /auth/admin/users is the customers module.)
 import { Router } from "express";
 import { authenticate } from "../../middlewares/auth.middleware";
@@ -8,10 +9,11 @@ import { validate } from "../../middlewares/validate.middleware";
 import {
   EmailOtpSendSchema,
   EmailOtpVerifySchema,
-  LoginSchema,
   OtpVerifySchema,
   RefreshSchema,
   RegisterSchema,
+  StaffEmailCodeSendSchema,
+  StaffEmailCodeVerifySchema,
   UpdateProfileSchema,
 } from "./auth.schema";
 import * as authController from "./auth.controller";
@@ -26,8 +28,14 @@ router.post("/email-otp/verify", validate(EmailOtpVerifySchema), authController.
 router.post("/email-login/send",   validate(EmailOtpSendSchema), authController.sendEmailLoginCode);
 router.post("/email-login/verify", validate(EmailOtpVerifySchema), authController.verifyEmailLogin);
 router.post("/register",   validate(RegisterSchema), authController.register);
-router.post("/login",      validate(LoginSchema), authController.login);
 router.post("/otp/verify", validate(OtpVerifySchema), authController.verifyOtp);
+
+// Admin panel sign-in — OTP only, no passwords. An emailed code to an
+// @nityasamagri.in / @adminns.in address, or a Firebase mobile OTP.
+// Only existing staff accounts get in.
+router.post("/staff/email-code/send",   validate(StaffEmailCodeSendSchema), authController.sendStaffEmailCode);
+router.post("/staff/email-code/verify", validate(StaffEmailCodeVerifySchema), authController.verifyStaffEmailCode);
+router.post("/staff/otp/verify",        validate(OtpVerifySchema), authController.verifyStaffOtp);
 router.post("/refresh",    validate(RefreshSchema), authController.refresh);
 router.post("/logout",     authenticate, authController.logout);
 

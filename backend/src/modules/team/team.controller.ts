@@ -59,9 +59,3 @@ export const removeMember = asyncHandler(async (req: Request, res: Response) => 
   const member = await teamService.removeMember(req.params.id, req.user!.userId);
   res.json({ success: true, data: { member } });
 });
-
-// POST /api/v1/team/members/:id/reset-password
-export const resetMemberPassword = asyncHandler(async (req: Request, res: Response) => {
-  const data = await teamService.resetMemberPassword(req.params.id);
-  res.json({ success: true, data });
-});

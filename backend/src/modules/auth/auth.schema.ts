@@ -1,6 +1,6 @@
 // src/modules/auth/auth.schema.ts
 import { z } from "zod";
-import { indianPhone } from "../../utils/validators";
+import { indianPhone, staffEmail } from "../../utils/validators";
 
 // A new account must prove the mobile number OR the email first:
 //   • idToken    — Firebase ID token from a phone-OTP check
@@ -35,19 +35,17 @@ export const EmailOtpVerifySchema = z.object({
   code:  z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
 });
 
-export const LoginSchema = z
-  .object({
-    phone:    indianPhone().optional(),
-    email:    z.string().email().optional(),
-    password: z.string().min(1),
-  })
-  .refine((d) => !!d.phone !== !!d.email, {
-    message: "Provide either phone or email, not both",
-  })
-  .refine((d) => !d.email || d.email.toLowerCase().endsWith("@adminns.in"), {
-    message: "Email login is only available for @adminns.in staff accounts. Customers should log in with phone.",
-    path: ["email"],
-  });
+// ── Staff (admin panel) login — OTP only, no passwords ───────────────────────
+// Email: a 6-digit code sent to an @nityasamagri.in / @adminns.in address.
+// Mobile: the Firebase phone-OTP ID token (same as the storefront's).
+export const StaffEmailCodeSendSchema = z.object({
+  email: staffEmail(),
+});
+
+export const StaffEmailCodeVerifySchema = z.object({
+  email: staffEmail(),
+  code:  z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+});
 
 // The customer finishes OTP entry in the Firebase client SDK and sends us
 // the ID token it returns.
@@ -67,6 +65,6 @@ export const UpdateProfileSchema = z
   .refine((d) => d.name !== undefined || d.email !== undefined, { message: "Nothing to update" });
 
 export type RegisterInput      = z.infer<typeof RegisterSchema>;
-export type LoginInput         = z.infer<typeof LoginSchema>;
+export type StaffEmailCodeVerifyInput = z.infer<typeof StaffEmailCodeVerifySchema>;
 export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
 export type EmailOtpVerifyInput = z.infer<typeof EmailOtpVerifySchema>;

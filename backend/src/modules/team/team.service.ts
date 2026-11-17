@@ -3,19 +3,12 @@
 // "Team & Roles": the super admin adds staff, gives each a base role plus
 // permissions, and keeps reusable Role templates. Only the super admin can
 // reach this module, so nobody else can hand out access.
-import bcrypt from "bcryptjs";
-import crypto from "crypto";
 import { User } from "../../database/models/User";
 import { Role } from "../../database/models/Role";
 import { DEFAULT_PERMISSIONS_BY_ROLE, PERMISSIONS } from "../../config/permissions";
 import { AppError } from "../../utils/AppError";
 import { revokeSessions } from "../auth/auth.service";
 import { MemberCreateInput, MemberUpdateInput, RoleCreateInput, RoleUpdateInput, STAFF_ROLES } from "./team.schema";
-
-/** e.g. "Ns-7f3a9c2e1b" — long enough for the login password rule. */
-function temporaryPassword(): string {
-  return `Ns-${crypto.randomBytes(5).toString("hex")}`;
-}
 
 async function findMember(id: string) {
   const member = await User.findById(id);
@@ -77,7 +70,8 @@ export function listMembers() {
 /**
  * Add a staff member. Their permissions are, in order: the Role template's
  * (plus any extra ticked), else the ones ticked, else the defaults for
- * their base role. Returns the temporary password once, when one was generated.
+ * their base role. There is no password: they sign in on the admin panel
+ * with a code emailed to their staff email, or an OTP on their mobile.
  */
 export async function createMember(input: MemberCreateInput, invitedBy: string) {
   const email = input.email.toLowerCase();
@@ -93,8 +87,6 @@ export async function createMember(input: MemberCreateInput, invitedBy: string) 
     permissions = Array.from(new Set([...template.permissions, ...input.permissions]));
   }
 
-  const password = input.password || temporaryPassword();
-
   const member = await User.create({
     name: input.name,
     email,
@@ -102,7 +94,6 @@ export async function createMember(input: MemberCreateInput, invitedBy: string) 
     role: input.role,
     permissions,
     roleTemplate: input.roleTemplate || undefined,
-    password: await bcrypt.hash(password, 12),
     isVerified: true,
     status: "active",
     invitedBy,
@@ -110,7 +101,6 @@ export async function createMember(input: MemberCreateInput, invitedBy: string) 
 
   return {
     member: { id: member._id, name: member.name, email: member.email, role: member.role, permissions: member.permissions },
-    temporaryPassword: input.password ? undefined : password,
   };
 }
 
@@ -157,16 +147,4 @@ export async function removeMember(id: string, actingUserId: string) {
   await member.save();
   await revokeSessions(String(member._id));
   return member;
-}
-
-/** Give a member a new temporary password (shown once) and sign them out. */
-export async function resetMemberPassword(id: string) {
-  const member = await findMember(id);
-
-  const password = temporaryPassword();
-  member.password = await bcrypt.hash(password, 12);
-  await member.save();
-  await revokeSessions(String(member._id));
-
-  return { temporaryPassword: password };
 }

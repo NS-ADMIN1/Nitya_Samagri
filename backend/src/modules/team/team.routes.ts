@@ -25,6 +25,5 @@ router.get("/members",        teamController.listMembers);
 router.post("/members",       validate(MemberCreateSchema), teamController.createMember);
 router.patch("/members/:id",  id, validate(MemberUpdateSchema), teamController.updateMember);
 router.delete("/members/:id", id, teamController.removeMember);
-router.post("/members/:id/reset-password", id, teamController.resetMemberPassword);
 
 export default router;

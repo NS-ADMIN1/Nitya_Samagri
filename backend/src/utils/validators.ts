@@ -13,6 +13,25 @@ export const IdParamSchema = z.object({ id: objectId() });
 export const indianPhone = (message = "Invalid Indian mobile number") =>
   z.string().regex(/^\+91[6-9]\d{9}$/, message);
 
+/** Email domains a staff (admin panel) account may use. */
+export const STAFF_EMAIL_DOMAINS = ["nityasamagri.in", "adminns.in"] as const;
+
+/** True when the email ends in one of the STAFF_EMAIL_DOMAINS (exact domain, not a lookalike). */
+export function isStaffEmail(email: string): boolean {
+  const parts = email.trim().toLowerCase().split("@");
+  if (parts.length !== 2 || !parts[0]) return false;
+  return (STAFF_EMAIL_DOMAINS as readonly string[]).includes(parts[1]);
+}
+
+/** A staff email: @nityasamagri.in or @adminns.in, trimmed and lower-cased. */
+export const staffEmail = () =>
+  z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email()
+    .refine(isStaffEmail, { message: "Staff email must end in @nityasamagri.in or @adminns.in" });
+
 /** ?page=&limit= for list endpoints. */
 export const pageQuery = (maxLimit = 100, defaultLimit = 20) => ({
   page:  z.coerce.number().int().min(1).default(1),

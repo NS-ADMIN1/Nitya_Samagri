@@ -4,7 +4,6 @@
 // enough to log in and see something in the storefront locally.
 // Run with: npm run seed  (see package.json)
 
-import bcrypt from "bcryptjs";
 import { connectDatabase, disconnectDatabase } from "../config/database";
 import { User } from "./models/User";
 import { Category } from "./models/Category";
@@ -21,10 +20,10 @@ async function seed() {
       name: "Super_Admin",
       phone: adminPhone,
       email: "superadmin@adminns.in",
-      password: await bcrypt.hash("changeme123", 12),
       role: "super_admin",
       isVerified: true,
     });
+    // No password: the super admin signs in on the admin panel with a mobile OTP or an emailed code.
     logger.info(`Seeded admin user (phone: ${adminPhone})`);
   }
 

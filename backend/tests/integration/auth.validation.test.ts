@@ -120,21 +120,52 @@ describe("POST /api/v1/auth/email-login", () => {
   });
 });
 
-describe("POST /api/v1/auth/login", () => {
-  it("rejects an invalid phone number with 400", async () => {
+describe("POST /api/v1/auth/login (removed — no password login)", () => {
+  it("no longer exists", async () => {
     const res = await request(app).post("/api/v1/auth/login").send({
-      phone: "not-a-phone",
+      email: "admin@adminns.in",
       password: "whatever",
     });
 
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("POST /api/v1/auth/staff/email-code (admin panel sign-in)", () => {
+  it("refuses an email outside @nityasamagri.in / @adminns.in", async () => {
+    const res = await request(app).post("/api/v1/auth/staff/email-code/send").send({ email: "someone@gmail.com" });
+    expect(res.status).toBe(400);
+    expect(res.body.errors).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: "email" })])
+    );
+  });
+
+  it("refuses a lookalike domain", async () => {
+    const res = await request(app).post("/api/v1/auth/staff/email-code/send").send({ email: "x@evil-adminns.in" });
     expect(res.status).toBe(400);
   });
 
-  it("rejects a missing password with 400", async () => {
-    const res = await request(app).post("/api/v1/auth/login").send({
-      phone: "+919876543210",
-    });
+  it("refuses a code that is not 6 digits", async () => {
+    const res = await request(app)
+      .post("/api/v1/auth/staff/email-code/verify")
+      .send({ email: "staff@nityasamagri.in", code: "12ab" });
+    expect(res.status).toBe(400);
+    expect(res.body.errors).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: "code" })])
+    );
+  });
 
+  it("refuses a verify for a non-staff email", async () => {
+    const res = await request(app)
+      .post("/api/v1/auth/staff/email-code/verify")
+      .send({ email: "someone@gmail.com", code: "123456" });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("POST /api/v1/auth/staff/otp/verify (admin panel mobile OTP)", () => {
+  it("refuses a request without an idToken", async () => {
+    const res = await request(app).post("/api/v1/auth/staff/otp/verify").send({});
     expect(res.status).toBe(400);
   });
 });

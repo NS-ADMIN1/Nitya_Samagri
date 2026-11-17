@@ -35,7 +35,7 @@ export default function TeamPage() {
   const [editing, setEditing] = useState<Member | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
-  const [newAccount, setNewAccount] = useState<{ email: string; temporaryPassword: string } | null>(null);
+  const [newAccount, setNewAccount] = useState<string | null>(null); // email of the account just added
 
   // The signed-in user's id is in localStorage, so it is only known after mount.
   const [myId, setMyId] = useState<string | undefined>(undefined);
@@ -158,12 +158,11 @@ export default function TeamPage() {
           {tab === "members" ? (
             <>
               {newAccount && (
-                <Notice tone="warning">
-                  <strong>Account created.</strong> Temporary password for {newAccount.email}: <code className="rounded bg-white px-2 py-0.5 font-mono font-bold text-navy">{newAccount.temporaryPassword}</code>
-                  <span className="block pt-1">Share it privately now. It will not be shown again.</span>
+                <Notice tone="info">
+                  <strong>Account created for {newAccount}.</strong> There is no password: they sign in on this panel with a code sent to that email, or an OTP on their mobile number.
                   <span className="block pt-2">
                     <Button variant="ghost" size="sm" onClick={() => setNewAccount(null)}>
-                      I have saved it
+                      OK
                     </Button>
                   </span>
                 </Notice>
@@ -177,9 +176,9 @@ export default function TeamPage() {
                   catalog={catalog}
                   roles={roles || []}
                   onCancel={closeForm}
-                  onDone={(result) => {
+                  onDone={(addedEmail) => {
                     closeForm();
-                    if (result) setNewAccount(result);
+                    if (addedEmail) setNewAccount(addedEmail);
                   }}
                 />
               )}
