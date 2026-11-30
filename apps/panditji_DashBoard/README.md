@@ -1,0 +1,213 @@
+# Nitya Samagri — Pandit Partner Portal
+
+A private portal for Pandits who refer customers to Nitya Samagri, live at
+**https://panditji.nityasamagri.in** (not on adminns.in). A Pandit
+shares a personal QR code or link; when the families they serve register and
+order, the Pandit earns a commission on every order. The portal shows their
+commission, earnings, payouts, referred customers and orders, and lets them
+download and share their QR code.
+
+Next.js (App Router) in the same monorepo as `apps/web` and `apps/admin`, and
+built the same way as `apps/admin`. It talks to the `backend` API over REST.
+
+Approved UI/UX design: https://claude.ai/artifact/JHsR6jQtXGb9SoJBzcKceq
+
+> **Status:** the frontend is complete, but the backend Pandit module it
+> calls does not exist yet (see [Backend routes this portal needs](#backend-routes-this-portal-needs)).
+> Until it is built, sign-in answers "not found".
+
+## Stack
+
+- Next.js 16 + React 18, TypeScript (strict)
+- Tailwind CSS — navy + gold brand palette with saffron highlights
+  (`tailwind.config.ts`, `app/globals.css`, `lib/theme.ts` — change together)
+- Fonts: Inter (text) and Playfair Display (headings), via `next/font`
+- SWR for data fetching and caching
+- Firebase client SDK for mobile-OTP sign-in (same Firebase project as the
+  storefront and admin)
+- No component library, no icon package, no chart package — shared pieces
+  live in `components/ui/`; icons are inline SVG; charts are plain HTML bars
+
+## Getting started
+
+```bash
+cp apps/panditji_DashBoard/.env.example apps/panditji_DashBoard/.env.local   # fill in the values
+npm install                                   # from the repo root (adds this workspace to package-lock.json)
+cd apps/panditji_DashBoard && npm run dev     # http://localhost:3002
+```
+
+Needs the `backend` API at `NEXT_PUBLIC_API_URL` (with or without `/api/v1`).
+Without the Firebase values, only email sign-in works.
+
+| Variable | What it is |
+|---|---|
+| `NEXT_PUBLIC_API_URL` | Backend address, e.g. `http://localhost:4000` |
+| `NEXT_PUBLIC_STORE_URL` | Storefront address (default `https://nityasamagri.in`) |
+| `NEXT_PUBLIC_APP_URL` | This portal's own address — live: `https://panditji.nityasamagri.in` |
+| `NEXT_PUBLIC_FIREBASE_*` | Firebase web config (same values as `apps/admin`) |
+
+## Scripts
+
+| Script | What it does |
+|---|---|
+| `npm run dev` | Start with hot reload on port **3002** (web is 3000, admin 3001) |
+| `npm run build` | Production build (`output: "standalone"`) |
+| `npm start` | Run the production build on port 3002 |
+| `npm run lint` | `next lint` |
+| `npm run type-check` | `tsc --noEmit` |
+
+## Structure
+
+Same layout as `apps/admin`: routes in `app/`, screen pieces in
+`components/`, backend calls and helpers in `lib/`.
+
+```
+app/
+├── layout.tsx            Fonts, metadata (never indexed), theme colour
+├── globals.css           Tailwind + base styles, loading shimmer
+├── login/                OTP sign-in (mobile or email, English / हिन्दी)
+├── dashboard/            Greeting, 8 numbers, earnings chart, activity, next payout, QR card
+├── qr-code/              QR card preview + styles, link, PNG/PDF downloads, WhatsApp, performance
+├── commissions/          Rate (read-only), calculator, stages, commission history
+├── earnings/             Balances, withdraw, next payout, rules, payout methods, recent payouts
+├── payouts/              Payout History (all payouts, filters, statement)
+├── referrals/            Referral numbers, monthly joins, QR vs link, customer list
+├── orders/               Order counts, order list, order detail side panel
+├── profile/              Personal details · Bank & UPI · Verification & security (?tab=bank|verify)
+└── notifications/        Notification centre + WhatsApp / email choices
+
+components/
+├── layout/               PanditShell (frame for every page), Sidebar, Topbar, MobileNav, RequireAuth
+├── ui/                   Avatar, Button, Card, DataTable, DateRangeSelect, Drawer, EmptyState, Field,
+│                         FilterChips, Icon, Modal, Notice, Pager, SearchInput, Skeleton, StatCard,
+│                         StatusBadge, Tabs, Toast
+├── login/  dashboard/  qr/  commissions/  earnings/  referrals/  orders/  profile/  notifications/
+
+lib/
+├── apiBase.ts, api.ts    Backend address; fetch wrapper (token, auto-refresh on 401, file downloads)
+├── panditAuth.ts         Session (localStorage) + OTP sign-in + logout
+├── firebase.ts           Firebase SMS OTP (mobile sign-in only)
+├── nav.ts                Sidebar, bottom bar and "More" menu
+├── theme.ts, format.ts   Brand values and support contacts; ₹ (Indian grouping), dates, counts
+├── status.ts             Wording + colour for commission, order, payout, referral, verification status
+├── types.ts, i18n.ts     Shared data shapes; English / Hindi sign-in text
+└── dashboard.ts, commissions.ts, earnings.ts, referrals.ts, orders.ts, profile.ts,
+    notifications.ts, qr.ts   One file per area: its data shapes and backend calls
+
+public/                   brand/ logos and favicons (copied from apps/admin)
+```
+
+A new page only needs to wrap its content in `PanditShell`:
+
+```tsx
+<PanditShell title="My Commissions" subtitle="…">
+  …page content…
+</PanditShell>
+```
+
+`PanditShell` adds the sign-in check, the sidebar (computer) or bottom bar
+(phone), the title bar with the notification bell, and toasts.
+
+## Rules built into every screen
+
+1. **Rates are read-only.** Pandits see their commission rate but can never
+   change it. Only the Super Admin sets or changes it.
+2. **Own data only.** Every call is for the signed-in Pandit; the backend must
+   scope every query to the Pandit in the token.
+3. **Money is worked out on the server.** Commission amounts, balances, totals
+   and payouts all come from the backend. The only sum in the browser is the
+   example on the Commissions page ("try an order amount").
+4. **Customer privacy.** Referred customers are shown as first name + last
+   initial + customer ID only. No phone, address, items or payment details.
+5. **QR codes come from the backend.** The QR image, PNG card and PDF are made
+   by the backend from the Pandit's own ID, so credit cannot be moved.
+6. **Bank and UPI details are masked** and every change is verified before
+   any money is sent.
+
+## Sign-in
+
+OTP only, no passwords — the same model as the storefront and the admin panel:
+
+- **Mobile:** Firebase sends the SMS; its ID token goes to `POST /auth/pandit/otp/verify`.
+- **Email:** `POST /auth/pandit/email-code/send`, then `POST /auth/pandit/email-code/verify`.
+
+Only accounts the Super Admin has created and approved (role `pandit`) may
+sign in. These routes must never create an account. The session (access +
+refresh token) is kept in `localStorage` under `nitya_pandit_session`;
+`lib/api.ts` renews it with `POST /auth/refresh` and `PanditShell` signs the
+Pandit out if the server refuses it. Logout calls `POST /auth/logout` and
+clears every cached screen.
+
+## Backend routes this portal needs
+
+None of these exist yet; they are the contract for the backend Pandit module.
+All are under `/api/v1`, need a valid Pandit token (except the three sign-in
+routes), and return `{ data: … }`. The exact shapes are the TypeScript
+interfaces in the `lib/` file named in the last column.
+
+| Route | Used by | Shape in |
+|---|---|---|
+| `POST /auth/pandit/email-code/send` · `POST /auth/pandit/email-code/verify` · `POST /auth/pandit/otp/verify` | Sign-in | `panditAuth.ts` |
+| `GET /pandit/me` | Every page (name, ID, rate, unread count, status) | `types.ts` `PanditMe` |
+| `GET /pandit/dashboard` | Dashboard | `dashboard.ts` |
+| `GET /pandit/earnings/chart?period=daily\|weekly\|monthly\|yearly` | Dashboard chart | `dashboard.ts` |
+| `GET /pandit/commissions/summary` | Commissions | `commissions.ts` |
+| `GET /pandit/commissions?status=&range=&from=&to=&q=&sort=&dir=&page=&limit=` | Commission history | `commissions.ts` |
+| `GET /pandit/commissions/export?…` (CSV) | Export CSV | `commissions.ts` |
+| `GET /pandit/earnings` | My Earnings (balances, next payout, rules) | `earnings.ts` |
+| `GET /pandit/payouts?status=&q=&page=&limit=` | Payouts | `earnings.ts` |
+| `POST /pandit/payouts/withdraw` `{ amount, methodId }` | Withdraw | `earnings.ts` |
+| `GET /pandit/payouts/statement` (PDF) | Download statement | `earnings.ts` |
+| `GET /pandit/referrals/summary` | My Referrals | `referrals.ts` |
+| `GET /pandit/referrals?status=&source=&range=&q=&sort=&dir=&page=&limit=` | Customer list | `referrals.ts` |
+| `GET /pandit/orders?group=&commission=&range=&q=&sort=&dir=&page=&limit=` | My Orders | `orders.ts` |
+| `GET /pandit/orders/:orderId` | Order side panel | `orders.ts` |
+| `GET /pandit/orders/export?…` (CSV) | Export CSV | `orders.ts` |
+| `GET /pandit/qr` | QR page, dashboard | `qr.ts` |
+| `GET /pandit/qr/code.svg` | QR image | `qr.ts` |
+| `GET /pandit/qr/card.png?style=&showId=` · `GET /pandit/qr/card.pdf?style=&size=&showId=` | Downloads | `qr.ts` |
+| `GET /pandit/profile` · `PATCH /pandit/profile` | My Profile | `profile.ts` |
+| `POST /pandit/profile/photo` (multipart `photo`) | Change photo | `profile.ts` |
+| `GET /pandit/payout-methods` | Earnings, Profile | `profile.ts` |
+| `POST /pandit/payout-methods/bank` · `POST /pandit/payout-methods/upi` | Bank & UPI | `profile.ts` |
+| `POST /pandit/sessions/logout-others` | Verification & security | `profile.ts` |
+| `GET /pandit/notifications?type=&unread=1&page=&limit=` | Notifications | `notifications.ts` |
+| `PATCH /pandit/notifications/:id/read` · `POST /pandit/notifications/read-all` | Mark as read | `notifications.ts` |
+| `GET /pandit/notification-preferences` · `PATCH /pandit/notification-preferences` | WhatsApp / email choices | `notifications.ts` |
+
+Status values the backend should send: commission `pending | approved | paid
+| void`; payout `processing | processed | rejected`; referral `registered |
+first_order | repeat`; verification `verified | pending | failed |
+not_added`; orders use the existing `Order.status` values. Date-range filters
+send `range=7d|30d|90d|month` (or `custom` with `from`/`to` as `yyyy-mm-dd`),
+which the backend works out in Indian time.
+
+## Known gaps
+
+1. **Backend Pandit module not built** (all routes above), so nothing loads yet.
+   The backend already has the `pandit` role and a `PanditProfile` model, but
+   customer sign-in refuses non-customers by email and creates customer
+   accounts by mobile, and staff sign-in only accepts staff.
+2. **Super Admin pages in `apps/admin` not built:** create/approve Pandits,
+   set rates, approve payouts, QR performance, reports.
+3. **Not deployed yet.** The live address is **https://panditji.nityasamagri.in**
+   (not `panditji.adminns.in`). Still to do in the deploy step:
+   - DNS record for `panditji.nityasamagri.in`, an Nginx site and its SSL certificate;
+   - a docker-compose service and a GitHub Actions workflow, passing the
+     `NEXT_PUBLIC_*` values (including Firebase, and
+     `NEXT_PUBLIC_APP_URL=https://panditji.nityasamagri.in`) as Docker build args;
+   - add `panditji.nityasamagri.in` to Firebase → Authentication → Authorized domains;
+   - add `https://panditji.nityasamagri.in` to the backend's `ALLOWED_ORIGINS`
+     on the live server, or the browser blocks every call to `api.adminns.in`.
+     (`http://localhost:3002` is already in the backend's default list.)
+4. **Business rules shown in screens still to confirm** (they come from the
+   backend, so only wording may change): approval 7 days after delivery,
+   payout day, ₹500 minimum, processing days.
+5. **Changing the mobile number** goes through support (email link), because
+   it is the sign-in number and needs a backend OTP step first.
+6. **Hindi** is on the sign-in screen only; the rest of the portal is English.
+7. **No tests** and no test runner, same as `apps/admin`.
+8. **CSP allows `'unsafe-inline'` and `'unsafe-eval'`** in `script-src`,
+   the same as `apps/admin` (needed by Firebase's reCAPTCHA as set up there).
+9. **No shared package** — the fetch wrapper, theme values and formatting
+   helpers are copies of the `apps/admin` ones.
