@@ -1,0 +1,275 @@
+name: 🙏 Deploy Pandit Portal
+
+# Pandit Partner Portal (apps/panditji_DashBoard) → https://panditji.nityasamagri.in
+# Own Docker image (nsadmin1/panditji) and ONE container on the server
+# (`panditji` in devops/docker/docker-compose.prod.yml — not blue/green, see
+# the note there). Same build pattern as frontend.yml.
+#
+# Before the first deploy (one-off, on the server / in DNS / in Firebase):
+#   DNS A record for panditji.nityasamagri.in, the SSL certificate expanded
+#   to include it, the Firebase authorized domain, and the backend's
+#   ALLOWED_ORIGINS — see apps/panditji_DashBoard/README.md → Known gaps.
+
+on:
+  # "Run workflow" button on the Actions tab — redeploy the latest main
+  # without having to change a dashboard file.
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/panditji_DashBoard/**"
+      - "devops/nginx/sites/panditji.conf"
+      - ".github/workflows/panditji.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/panditji_DashBoard/**"
+
+permissions:
+  contents: read
+
+# Never two deploys of the portal at once; a newer push waits its turn.
+concurrency:
+  group: panditji-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY:     docker.io
+  IMAGE_NAME:   nsadmin1/panditji
+  NODE_VERSION: "20"
+  APP_URL:      https://panditji.nityasamagri.in
+  API_URL:      https://api.adminns.in/api/v1
+  STORE_URL:    https://nityasamagri.in
+
+jobs:
+  # ── Quality Check ────────────────────────────────────────────────────────────
+  quality:
+    name: 🔍 Type Check & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/panditji_DashBoard
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_API_URL:   ${{ env.API_URL }}
+          NEXT_PUBLIC_APP_URL:   ${{ env.APP_URL }}
+          NEXT_PUBLIC_STORE_URL: ${{ env.STORE_URL }}
+
+  # ── Build & Push Docker Image ─────────────────────────────────────────────────
+  build:
+    name: 🐳 Build & Push Docker Image
+    runs-on: ubuntu-24.04-arm
+    needs: quality
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context:   .
+          file:      ./apps/panditji_DashBoard/Dockerfile
+          target:    production
+          push:      true
+          platforms: linux/arm64
+          tags:      ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          # Own cache scope, so this build and the web/admin/api builds don't
+          # keep overwriting each other's cache.
+          cache-from: type=gha,scope=panditji
+          cache-to:   type=gha,mode=max,scope=panditji
+          # Firebase values are needed for mobile-OTP sign-in — same Firebase
+          # project (and same secrets) as the storefront.
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ env.API_URL }}
+            NEXT_PUBLIC_APP_URL=${{ env.APP_URL }}
+            NEXT_PUBLIC_STORE_URL=${{ env.STORE_URL }}
+            NEXT_PUBLIC_FIREBASE_API_KEY=${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY }}
+            NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+            NEXT_PUBLIC_FIREBASE_PROJECT_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}
+            NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=${{ secrets.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET }}
+            NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
+            NEXT_PUBLIC_FIREBASE_APP_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}
+
+  # ── Deploy to Lightsail ───────────────────────────────────────────────────────
+  deploy:
+    name: 🚀 Deploy to Lightsail
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    environment:
+      name: production
+      url: https://panditji.nityasamagri.in
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host:     ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key:      ${{ secrets.SERVER_SSH_KEY }}
+          envs:     NEW_TAG
+          script: |
+            set -e
+            cd ~/Nitya_Samagri
+            git pull origin main
+
+            dc() {
+              docker compose -f devops/docker/docker-compose.dev.yml \
+                             -f devops/docker/docker-compose.prod.yml "$@"
+            }
+            IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
+            SITE="${{ env.APP_URL }}"
+            NGINX=nityasamagri_nginx
+
+            # ── 1. Pull the new image ───────────────────────────────────────────
+            # Docker Hub sometimes drops a layer mid-download; retry with backoff.
+            for attempt in 1 2 3 4 5; do
+              echo "Pulling $IMAGE:$NEW_TAG (attempt $attempt/5)..."
+              if docker pull "$IMAGE:$NEW_TAG"; then
+                break
+              fi
+              if [ "$attempt" -eq 5 ]; then
+                echo "❌ docker pull failed after 5 attempts — nothing was changed."
+                exit 1
+              fi
+              sleep $((attempt * 5))
+            done
+
+            # docker-compose.prod.yml runs the :latest tag — without retagging,
+            # `up -d` sees no change and silently keeps the old container.
+            docker tag "$IMAGE:$NEW_TAG" "$IMAGE:latest"
+
+            # ── 2. Start / replace the portal container ───────────────────────
+            # One container, replaced in place (a few seconds' blip on this site only).
+            dc up -d --no-deps panditji
+
+            # ── 3. Make Nginx serve panditji.nityasamagri.in ──────────────────
+            if ! docker ps --format '{{.Names}}' | grep -qx "$NGINX"; then
+              echo "❌ Nginx ($NGINX) is not running, so no site is reachable."
+              echo "   Start it (Actions → Manual · Docker), then re-run this workflow."
+              exit 1
+            fi
+
+            # Test the config exactly as it is on disk, in a throwaway Nginx
+            # container with the same mounts and network. The live Nginx is
+            # only touched if this passes, so a bad config can never take the
+            # other sites down.
+            echo "Testing the Nginx config..."
+            if ! test_out=$(dc run --rm --no-deps -T -e NGINX_ENTRYPOINT_QUIET_LOGS=1 nginx nginx -t 2>&1); then
+              echo "❌ Nginx config test failed — Nginx was NOT changed, all other sites keep running:"
+              echo "$test_out"
+              exit 1
+            fi
+            echo "✅ Nginx config is valid."
+
+            # nginx.conf is mounted into the Nginx container as a single file.
+            # `git pull` replaces that file instead of editing it, so a running
+            # container keeps reading the OLD copy, and a reload never sees the
+            # new `include sites/panditji.conf`. So: if nginx.conf changed,
+            # recreate the container (1–2 s for all sites, normally only once);
+            # otherwise a reload (no interruption) picks up sites/*.conf changes.
+            if docker exec "$NGINX" cat /etc/nginx/nginx.conf | cmp -s - devops/nginx/nginx.conf; then
+              docker exec "$NGINX" nginx -s reload
+              echo "✅ Nginx reloaded."
+            else
+              echo "nginx.conf changed since Nginx started — recreating the Nginx container."
+              dc up -d --no-deps --force-recreate nginx
+              sleep 3
+              echo "✅ Nginx recreated with the current config."
+            fi
+
+            # ── 4. Health check ───────────────────────────────────────────────
+            # Retry: compose reports "Started" before Next.js accepts requests.
+            # /login is a real page (/ only redirects to it).
+            echo "Waiting for $SITE/login ..."
+            HEALTHY=0
+            for attempt in 1 2 3 4 5 6; do
+              sleep 8
+              if curl -sf --max-time 10 -o /dev/null "$SITE/login"; then
+                echo "✅ Health check passed (attempt $attempt/6)."
+                HEALTHY=1
+                break
+              fi
+              echo "⏳ Health check attempt $attempt/6 failed, retrying..."
+            done
+
+            if [ "$HEALTHY" -ne 1 ]; then
+              echo "❌ $SITE did not come up healthy after 6 attempts (~48s)."
+              echo ""
+              echo "── Diagnostics: container status ──"
+              dc ps panditji
+
+              echo ""
+              echo "── Diagnostics: internal check (bypasses Nginx, SSL and DNS) ──"
+              if dc exec -T panditji wget -qO- http://localhost:3000/login > /dev/null 2>&1; then
+                echo "   ✅ The portal responds on :3000 inside its container — the app is fine."
+                echo "      So it is DNS, the SSL certificate, or Nginx. Details:"
+                echo ""
+                echo "── Diagnostics: DNS ──"
+                getent hosts panditji.nityasamagri.in \
+                  || echo "   ❌ panditji.nityasamagri.in has no DNS record — add an A record pointing at this server."
+                echo ""
+                echo "── Diagnostics: what a browser sees (look for certificate errors) ──"
+                curl -sv --max-time 10 -o /dev/null "$SITE/login" 2>&1 \
+                  | grep -iE "resolve|connected to|subjectAltName|subject:|certificate|SSL|HTTP/" || true
+                echo "   If it says the name doesn't match the certificate, expand the"
+                echo "   certificate to include panditji.nityasamagri.in (see README)."
+                echo ""
+                echo "── Diagnostics: can Nginx reach the portal container? ──"
+                if docker exec "$NGINX" wget -qO- http://panditji:3000/login > /dev/null 2>&1; then
+                  echo "   ✅ Yes — Nginx can reach panditji:3000."
+                else
+                  echo "   ❌ No — Nginx cannot reach panditji:3000 on the docker network."
+                fi
+                echo ""
+                echo "── Diagnostics: last 50 Nginx log lines ──"
+                dc logs --tail=50 nginx
+              else
+                echo "   ❌ The portal does NOT respond on :3000 inside its own container — the app is failing to start."
+                echo ""
+                echo "── Diagnostics: last 100 log lines from panditji ──"
+                dc logs --tail=100 panditji
+              fi
+              exit 1
+            fi
+
+            docker image prune -f
+            echo "✅ Pandit Portal deployed: $SITE"
+        env:
+          NEW_TAG: ${{ github.sha }}
+
+      - name: Smoke test
+        run: |
+          chmod +x devops/scripts/smoke-test.sh
+          ./devops/scripts/smoke-test.sh
+        env:
+          SKIP_API:               "1"
+          SKIP_WEB:               "1"
+          SKIP_ADMIN:             "1"
+          SKIP_CHATBOT:           "1"
+          SKIP_PANDITJI:          "0"
+          SMOKE_TEST_RETRIES:     "6"
+          SMOKE_TEST_RETRY_DELAY: "8"

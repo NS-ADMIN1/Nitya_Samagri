@@ -97,7 +97,20 @@ services:
     <<: *web-common
     image: docker.io/nsadmin1/admin:latest
     container_name: nityasamagri_admin_green
-    
+
+  # ── Pandit Partner Portal (panditji.nityasamagri.in) — ONE container ──────────
+  # Its own image (nsadmin1/panditji), and deliberately NOT a blue/green pair:
+  # the shared .active_color file is flipped for api/web/admin by
+  # deploy-scheduled.yml and rollback.yml, and if panditji followed it, a
+  # colour flip would leave Nginx on one panditji colour while the next deploy
+  # updated the other. panditji.yml replaces this container in place (a few
+  # seconds' blip). To roll back, re-run an older successful
+  # "Deploy Pandit Portal" run — every image is also tagged with its commit.
+  panditji:
+    <<: *web-common
+    image: docker.io/nsadmin1/panditji:latest
+    container_name: nityasamagri_panditji
+
   # ── Smoke-test runner ─────────────────────────────────────────────────────────
   # A throwaway container attached to the same internal network, used to curl
   # the *idle* color directly (e.g. http://api_green:4000/health) before it

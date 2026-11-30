@@ -37,7 +37,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DOMAINS: "nityasamagri.in adminns.in api.adminns.in"
+  DOMAINS: "nityasamagri.in adminns.in api.adminns.in panditji.nityasamagri.in"
 
 jobs:
   nginx:
@@ -133,6 +133,14 @@ jobs:
                 esac
               fi
             done
+
+            # The Pandit Portal is one container, not blue/green (panditji.yml).
+            section "PANDIT PORTAL"
+            case "$(state nityasamagri_panditji)" in
+              running|"running healthy") ok   "panditji" "container is $(state nityasamagri_panditji)" ;;
+              missing)                   info "panditji" "not deployed yet (no container)" ;;
+              *)                         bad  "panditji" "container is $(state nityasamagri_panditji)" ;;
+            esac
           }
 
           check

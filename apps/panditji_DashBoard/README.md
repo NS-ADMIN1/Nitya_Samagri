@@ -14,7 +14,8 @@ Approved UI/UX design: https://claude.ai/artifact/JHsR6jQtXGb9SoJBzcKceq
 
 > **Status:** the frontend is complete and the backend routes it calls are
 > built (`backend/src/modules/pandit`, see [Backend routes](#backend-routes)).
-> Not deployed yet — see [Known gaps](#known-gaps).
+> Deploy files are in place (`.github/workflows/panditji.yml`); a few one-off
+> server steps are left before it is live — see [Known gaps](#known-gaps).
 
 ## Stack
 
@@ -190,12 +191,24 @@ which the backend works out in Indian time.
 1. **Super Admin pages in `apps/admin` not built:** adding and approving
    Pandits, rates, bank/UPI checks, payouts, announcements. The API they need
    is ready at `/api/v1/admin/pandits` (`backend/src/modules/pandit-admin`).
-2. **Not deployed yet.** The live address is **https://panditji.nityasamagri.in**
-   (not `panditji.adminns.in`). Still to do in the deploy step:
-   - DNS record for `panditji.nityasamagri.in`, an Nginx site and its SSL certificate;
-   - a docker-compose service and a GitHub Actions workflow, passing the
-     `NEXT_PUBLIC_*` values (including Firebase, and
-     `NEXT_PUBLIC_APP_URL=https://panditji.nityasamagri.in`) as Docker build args;
+2. **Deploy — one-off steps left.** Live address: **https://panditji.nityasamagri.in**
+   (not `panditji.adminns.in`). Already in the repo: the workflow
+   `.github/workflows/panditji.yml` (image `nsadmin1/panditji`, one container
+   `panditji` in `devops/docker/docker-compose.prod.yml`, not blue/green) and
+   the Nginx site `devops/nginx/sites/panditji.conf`. Still to do, once:
+   - a DNS **A record** for `panditji.nityasamagri.in` → the Lightsail server's IP;
+   - the **SSL certificate**: add `panditji.nityasamagri.in` to the existing
+     `nityasamagri.in` certificate. On the server, `sudo certbot certificates`
+     lists its current domains; repeat **all** of them plus the new one:
+     ```bash
+     sudo certbot certonly --standalone --expand \
+       -d nityasamagri.in -d www.nityasamagri.in -d adminns.in -d api.adminns.in \
+       -d panditji.nityasamagri.in \
+       --pre-hook  "docker stop nityasamagri_nginx" \
+       --post-hook "docker start nityasamagri_nginx"
+     ```
+     Nginx stops for under a minute while this runs (all sites). Do it only
+     after the first panditji.yml run has passed its Nginx config test;
    - add `panditji.nityasamagri.in` to Firebase → Authentication → Authorized domains;
    - add `https://panditji.nityasamagri.in` to the backend's `ALLOWED_ORIGINS`
      on the live server, or the browser blocks every call to `api.adminns.in`.

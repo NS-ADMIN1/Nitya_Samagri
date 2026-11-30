@@ -11,9 +11,13 @@
 #
 # Env vars:
 #   SKIP_API / SKIP_WEB / SKIP_ADMIN / SKIP_CHATBOT - set to "1" to skip that check
+#   SKIP_PANDITJI                      - the Pandit Portal check is OFF by
+#                                        default (SKIP_PANDITJI=1), so the
+#                                        existing workflows don't start
+#                                        checking it; panditji.yml sets it to "0"
 #   SMOKE_TEST_RETRIES                 - attempts per check (default 5)
 #   SMOKE_TEST_RETRY_DELAY             - seconds between attempts (default 5)
-#   API_HEALTH_URL / WEB_URL / ADMIN_URL / CHATBOT_HEALTH_URL
+#   API_HEALTH_URL / WEB_URL / ADMIN_URL / CHATBOT_HEALTH_URL / PANDITJI_URL
 #       - override the URL checked for that service
 #       - defaults are the production domains from DEPLOYMENT_GUIDE.md
 #       - CHATBOT_HEALTH_URL is NEW (chatbot service didn't exist in the
@@ -28,6 +32,8 @@ API_HEALTH_URL="${API_HEALTH_URL:-https://api.adminns.in/health}"
 WEB_URL="${WEB_URL:-https://nityasamagri.in}"
 ADMIN_URL="${ADMIN_URL:-https://adminns.in}"
 CHATBOT_HEALTH_URL="${CHATBOT_HEALTH_URL:-https://chat.nityasamagri.in/health}"
+# /login, not / — the portal's / is only a redirect to /login.
+PANDITJI_URL="${PANDITJI_URL:-https://panditji.nityasamagri.in/login}"
 
 FAILED=0
 
@@ -77,6 +83,12 @@ if [ "${SKIP_CHATBOT:-0}" = "1" ]; then
   echo "── Chatbot health: skipped"
 else
   check "Chatbot health" "$CHATBOT_HEALTH_URL" '"status":"ok"' || FAILED=1
+fi
+
+if [ "${SKIP_PANDITJI:-1}" = "1" ]; then
+  echo "── Pandit Portal: skipped"
+else
+  check "Pandit Portal" "$PANDITJI_URL" || FAILED=1
 fi
 
 echo ""
