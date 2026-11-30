@@ -1,6 +1,11 @@
 // src/modules/auth/auth.schema.ts
 import { z } from "zod";
 import { indianPhone, staffEmail } from "../../utils/validators";
+import { ReferralSchema } from "../pandit/referral.schema";
+
+// A Pandit's referral code, sent by the storefront with a new customer's
+// sign-up. A malformed one is dropped rather than failing the sign-up.
+const optionalReferral = ReferralSchema.optional().catch(undefined);
 
 // A new account must prove the mobile number OR the email first:
 //   • idToken    — Firebase ID token from a phone-OTP check
@@ -16,6 +21,7 @@ export const RegisterSchema = z
     password:   z.string().min(8).max(72).optional(),
     idToken:    z.string().min(1).optional(),
     emailToken: z.string().min(1).optional(),
+    referral:   optionalReferral,
   })
   .refine((d) => !!d.idToken || !!d.emailToken, {
     message: "Verify your mobile number or email before creating an account",
@@ -53,6 +59,24 @@ export const OtpVerifySchema = z.object({
   idToken: z.string().min(1),
 });
 
+// Storefront phone OTP: a first sign-in creates the account, so it may
+// carry the Pandit referral code the visitor arrived with.
+export const CustomerOtpVerifySchema = OtpVerifySchema.extend({
+  referral: optionalReferral,
+});
+
+// ── Pandit Dashboard login — OTP only, no passwords ──────────────────────────
+// Email: a 6-digit code sent to the Pandit's verified email (any domain).
+// Mobile: the Firebase phone-OTP ID token (OtpVerifySchema).
+export const PanditEmailCodeSendSchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
+});
+
+export const PanditEmailCodeVerifySchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
+  code:  z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+});
+
 export const RefreshSchema = z.object({
   refreshToken: z.string().min(1),
 });
@@ -68,3 +92,4 @@ export type RegisterInput      = z.infer<typeof RegisterSchema>;
 export type StaffEmailCodeVerifyInput = z.infer<typeof StaffEmailCodeVerifySchema>;
 export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
 export type EmailOtpVerifyInput = z.infer<typeof EmailOtpVerifySchema>;
+export type PanditEmailCodeVerifyInput = z.infer<typeof PanditEmailCodeVerifySchema>;

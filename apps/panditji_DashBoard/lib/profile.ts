@@ -10,7 +10,7 @@
 //   GET   /pandit/payout-methods           → { data: { methods } }
 //   POST  /pandit/payout-methods/bank      ← { accountHolder, accountNumber, ifsc }
 //   POST  /pandit/payout-methods/upi       ← { upiId }
-//   POST  /pandit/sessions/logout-others   signs out every other device
+//   POST  /pandit/sessions/logout-others   signs out every other device → { data: { accessToken, refreshToken } } for this one
 //
 // Bank and UPI details come back masked; the full numbers never reach the
 // browser after they are submitted. Every change is verified by Nitya
@@ -19,6 +19,7 @@
 
 import useSWR, { mutate } from "swr";
 import { api, fetchData } from "./api";
+import { setPanditSession } from "./panditAuth";
 import type { PanditMe } from "./types";
 import type { VerificationStatus } from "./status";
 
@@ -93,7 +94,12 @@ export async function uploadPhoto(file: File): Promise<void> {
 }
 
 export async function logoutOtherDevices(): Promise<void> {
-  await api.post(`${P}/sessions/logout-others`);
+  // Every session ends, this one included; the reply carries fresh tokens for
+  // this device, which must replace the old ones or it is signed out too.
+  const res = await api.post<{ data?: { accessToken?: string; refreshToken?: string } }>(`${P}/sessions/logout-others`);
+  if (res?.data?.accessToken && res.data.refreshToken) {
+    setPanditSession({ accessToken: res.data.accessToken, refreshToken: res.data.refreshToken });
+  }
 }
 
 // ── Payout accounts ─────────────────────────────────────────────────────────

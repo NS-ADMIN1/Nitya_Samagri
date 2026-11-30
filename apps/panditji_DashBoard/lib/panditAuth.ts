@@ -7,9 +7,7 @@
 //             (POST /auth/pandit/email-code/send, then /auth/pandit/email-code/verify).
 // Only accounts the Super Admin has created and approved (role "pandit") get
 // in; the backend refuses everyone else and never creates an account here.
-//
-// NOTE: the three /auth/pandit/* routes are part of the backend Pandit module,
-// which is not built yet. Until it is, sign-in returns "not found".
+// Email sign-in works for the Pandit's verified email only.
 
 import { apiUrl } from "./apiBase";
 

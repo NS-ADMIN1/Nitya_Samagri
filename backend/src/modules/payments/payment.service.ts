@@ -20,6 +20,7 @@ import { logger } from "../../utils/logger";
 import { BEFORE_SHIPPING, ORDER_STAFF_ROLES } from "../orders/order.rules";
 import { clearProductCache } from "../../cache/product.cache";
 import { releaseOrderHolds } from "../orders/order.stock";
+import { syncCommissionInBackground } from "../pandit/commission.service";
 import {
   alertTeam,
   notifyPaymentFailed,
@@ -181,6 +182,7 @@ async function recordCapturedPayment(orderDbId: Types.ObjectId, payment: Capture
     await refundAutomatically(order.orderId, "Payment arrived after the order was cancelled");
   } else {
     notifyPaymentReceived(order, payment.paymentId);
+    syncCommissionInBackground(order._id as Types.ObjectId); // a paid online order now earns its Pandit commission
   }
   return true;
 }
@@ -416,6 +418,7 @@ async function applyRefund(
   await clearProductCache(result.restocked);
   notifyRefund(order, amount);
   if (order.status === "refunded") notifyStatusChanged(order);
+  syncCommissionInBackground(order._id as Types.ObjectId); // a refund lowers or ends the Pandit commission
   return order;
 }
 

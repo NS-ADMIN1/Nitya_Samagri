@@ -5,6 +5,8 @@
 // My Profile: personal details, Bank & UPI, and verification & security.
 // Open a tab directly with /profile?tab=bank or /profile?tab=verify (the
 // "Update UPI ID" links on My Earnings do this).
+// The "confirm your email" link lands here as /profile?email=verified (or
+// expired / taken) and the result is shown at the top.
 // Data: GET /pandit/profile, GET /pandit/payout-methods (lib/profile.ts).
 
 import { useEffect, useState } from "react";
@@ -21,6 +23,13 @@ import Tabs from "../../components/ui/Tabs";
 import { useMe, useProfile } from "../../lib/profile";
 
 type Tab = "personal" | "bank" | "verify";
+
+/** What the backend's email confirmation link reports (?email=…). */
+const EMAIL_RESULT: Record<string, { tone: "success" | "warning" | "error"; text: string }> = {
+  verified: { tone: "success", text: "Your new email address is confirmed. You can now sign in with it." },
+  expired: { tone: "warning", text: "That confirmation link has expired or was replaced by a newer one. Save your email again to get a new link." },
+  taken: { tone: "error", text: "That email address is already used by another account. Please use a different one." },
+};
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "personal", label: "Personal details" },
@@ -40,17 +49,26 @@ function ProfileContent() {
   const { data, error, isLoading, mutate } = useProfile();
   const { data: me } = useMe();
   const [tab, setTab] = useState<Tab>("personal");
+  const [emailResult, setEmailResult] = useState<string | null>(null);
 
-  // ?tab=bank opens Bank & UPI. Read once from the address (no Suspense needed).
+  // ?tab=bank opens Bank & UPI; ?email= is the result of the email link.
+  // Read once from the address (no Suspense needed).
   useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get("tab");
+    const query = new URLSearchParams(window.location.search);
+    const wanted = query.get("tab");
     if (wanted === "bank" || wanted === "verify" || wanted === "personal") setTab(wanted);
-  }, []);
+    const email = query.get("email");
+    if (email && EMAIL_RESULT[email]) {
+      setEmailResult(email);
+      if (email === "verified") mutate();
+    }
+  }, [mutate]);
 
   const loading = isLoading && !data;
 
   return (
     <>
+      {emailResult && <Notice tone={EMAIL_RESULT[emailResult].tone}>{EMAIL_RESULT[emailResult].text}</Notice>}
       {error && !data && (
         <Notice tone="error" action={<Button variant="ghost" size="sm" icon="refresh" onClick={() => mutate()}>Try again</Button>}>
           We could not load your profile. Check your internet connection and try again.

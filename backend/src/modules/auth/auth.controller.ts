@@ -54,9 +54,30 @@ export const verifyStaffOtp = asyncHandler(async (req: Request, res: Response) =
   res.json({ success: true, data });
 });
 
+// POST /api/v1/auth/pandit/email-code/send
+export const sendPanditEmailCode = asyncHandler(async (req: Request, res: Response) => {
+  await authService.sendPanditEmailCode(req.body.email);
+  res.json({
+    success: true,
+    message: "If this email belongs to a Pandit partner, we've sent it a 6-digit sign-in code.",
+  });
+});
+
+// POST /api/v1/auth/pandit/email-code/verify
+export const verifyPanditEmailCode = asyncHandler(async (req: Request, res: Response) => {
+  const data = await authService.loginPanditWithEmailCode(req.body);
+  res.json({ success: true, data });
+});
+
+// POST /api/v1/auth/pandit/otp/verify
+export const verifyPanditOtp = asyncHandler(async (req: Request, res: Response) => {
+  const data = await authService.loginPanditWithOtp(req.body.idToken);
+  res.json({ success: true, data });
+});
+
 // POST /api/v1/auth/otp/verify
 export const verifyOtp = asyncHandler(async (req: Request, res: Response) => {
-  const data = await authService.loginWithOtp(req.body.idToken);
+  const data = await authService.loginWithOtp(req.body.idToken, req.body.referral);
   res.json({ success: true, data });
 });
 

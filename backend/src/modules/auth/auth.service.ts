@@ -7,6 +7,13 @@
 // @nityasamagri.in / @adminns.in address, or with a Firebase phone OTP.
 // Staff never sign in on the storefront, and customers never on the admin panel.
 //
+// Pandit partners sign in to the Pandit Dashboard the same way — an emailed
+// code (to a verified email) or a phone OTP — and only accounts the team
+// has set up get in. Nothing is ever created from the dashboard.
+//
+// A new customer's sign-up may carry a Pandit's referral code; it is linked
+// to the new account by attachReferral (modules/pandit/referral.service.ts).
+//
 // Sessions: a short-lived access token (15 min) plus a refresh token that
 // is also kept in Redis. Deleting the Redis copy (revokeSessions) is how a
 // person is signed out — by logging out, or by being blocked.
@@ -14,6 +21,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { User, IUser } from "../../database/models/User";
+import { PanditProfile } from "../../database/models/PanditProfile";
 import { redis } from "../../config/redis";
 import { env } from "../../config/env";
 import { verifyOtpToken } from "../../config/firebase";
@@ -22,7 +30,14 @@ import { sendEmail } from "../../integrations/mail";
 import { AppError } from "../../utils/AppError";
 import { logger } from "../../utils/logger";
 import { isStaffEmail } from "../../utils/validators";
-import { EmailOtpVerifyInput, RegisterInput, StaffEmailCodeVerifyInput, UpdateProfileInput } from "./auth.schema";
+import { attachReferral, ReferralInput } from "../pandit/referral.service";
+import {
+  EmailOtpVerifyInput,
+  PanditEmailCodeVerifyInput,
+  RegisterInput,
+  StaffEmailCodeVerifyInput,
+  UpdateProfileInput,
+} from "./auth.schema";
 
 const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
 const WELCOME_POINTS = 100;
@@ -73,10 +88,10 @@ const EMAIL_CODE_MAX_SENDS      = 5;       // per email address…
 const EMAIL_CODE_SENDS_WINDOW   = 60 * 60; // …per hour
 const EMAIL_PROOF_EXPIRES_IN    = "30m";
 
-// Customer codes and staff codes live under separate Redis keys, so a code
-// sent for the storefront can never be used on the admin panel, or the reverse.
-type CodeScope = "customer" | "staff";
-const scopePrefix = (scope: CodeScope) => (scope === "staff" ? "staff_" : "");
+// Customer, staff and Pandit codes live under separate Redis keys, so a code
+// sent for one sign-in page can never be used on another.
+type CodeScope = "customer" | "staff" | "pandit";
+const scopePrefix = (scope: CodeScope) => (scope === "customer" ? "" : `${scope}_`);
 
 const emailCodeKey  = (email: string, scope: CodeScope = "customer") => `${scopePrefix(scope)}email_otp:${email}`;
 const emailTriesKey = (email: string, scope: CodeScope = "customer") => `${scopePrefix(scope)}email_otp_tries:${email}`;
@@ -98,13 +113,19 @@ const emailProofSecret = () =>
  *   same code then logs in or starts a sign-up.
  * • "staff"  (POST /auth/staff/email-code/send) is the admin panel's sign-in
  *   code; see sendStaffEmailCode.
+ * • "pandit" (POST /auth/pandit/email-code/send) is the Pandit Dashboard's
+ *   sign-in code; see sendPanditEmailCode.
  */
-export async function sendEmailCode(email: string, purpose: "signup" | "login" | "staff" = "signup"): Promise<void> {
-  const scope: CodeScope = purpose === "staff" ? "staff" : "customer";
+export async function sendEmailCode(
+  email: string,
+  purpose: "signup" | "login" | "staff" | "pandit" = "signup"
+): Promise<void> {
+  const scope: CodeScope = purpose === "staff" || purpose === "pandit" ? purpose : "customer";
+  const isSignIn = scope !== "customer";
 
   if (env.NODE_ENV !== "development" && (!env.GMAIL_USER || !env.GMAIL_APP_PASSWORD)) {
     throw new AppError(
-      scope === "staff"
+      isSignIn
         ? "Email sign-in is not available right now. Please sign in with your mobile number."
         : "Email verification is not available right now. Please verify with your mobile number.",
       503
@@ -129,7 +150,8 @@ export async function sendEmailCode(email: string, purpose: "signup" | "login" |
   await redis.setex(emailCodeKey(email, scope), EMAIL_CODE_TTL_SECONDS, hashEmailCode(email, code));
   await redis.del(emailTriesKey(email, scope));
 
-  const what = scope === "staff" ? "admin panel sign-in code" : "verification code";
+  const what =
+    scope === "staff" ? "admin panel sign-in code" : scope === "pandit" ? "Pandit Dashboard sign-in code" : "verification code";
   try {
     await sendEmail({
       to: email,
@@ -142,9 +164,10 @@ export async function sendEmailCode(email: string, purpose: "signup" | "login" |
     });
   } catch (err) {
     await redis.del(emailCodeKey(email, scope), emailWaitKey(email, scope));
-    logger.error(`${scope === "staff" ? "Staff sign-in" : "Sign-up"} code email to ${email} failed: ${err instanceof Error ? err.message : err}`);
+    const label = scope === "staff" ? "Staff sign-in" : scope === "pandit" ? "Pandit sign-in" : "Sign-up";
+    logger.error(`${label} code email to ${email} failed: ${err instanceof Error ? err.message : err}`);
     throw new AppError(
-      scope === "staff"
+      isSignIn
         ? "We couldn't send the email. Please try again or sign in with your mobile number."
         : "We couldn't send the email. Please try again or verify with your mobile number.",
       502
@@ -288,6 +311,7 @@ export async function register(input: RegisterInput) {
     firebaseUid: phoneProof?.firebaseUid,
     loyaltyPoints: WELCOME_POINTS,
   });
+  await attachReferral(user._id, input.referral);
 
   const tokens = await startSession(String(user._id), user.role);
   return { user: publicUser(user), ...tokens };
@@ -356,18 +380,88 @@ export async function loginStaffWithOtp(idToken: string) {
   return startStaffSession(staff);
 }
 
+// ── Pandit login (Pandit Dashboard) ───────────────────────────────────────────
+//
+// OTP only, like staff. Only a Pandit account the team has set up for the
+// partner programme (it has a Pandit ID) can sign in; a Pandit whose
+// partnership is pending or paused can still sign in to see their earnings.
+
+/** The Pandit account (any status) with this email or phone, or null. */
+async function findPandit(query: { email: string } | { phone: string }) {
+  const user = await User.findOne(query);
+  if (!user || user.role !== "pandit") return null;
+  return user;
+}
+
+async function startPanditSession(user: IUser) {
+  if (user.status !== "active") {
+    throw new AppError("This Pandit account has been blocked. Please contact Nitya Samagri.", 403);
+  }
+  const profile = await PanditProfile.findOne({ userId: user._id }).select("panditCode").lean();
+  if (!profile?.panditCode) {
+    throw new AppError("Your Pandit Dashboard isn't set up yet. Please contact Nitya Samagri.", 403);
+  }
+
+  user.lastLoginAt = new Date();
+  await user.save();
+  const tokens = await startSession(String(user._id), user.role);
+  return { user: { ...publicUser(user), panditCode: profile.panditCode }, ...tokens };
+}
+
+/**
+ * POST /auth/pandit/email-code/send — email a sign-in code to a Pandit.
+ *
+ * Only a VERIFIED email works: one the team entered, or one the team checked
+ * after the Pandit changed it. The reply is the same whether or not the
+ * email belongs to a Pandit, so the form can't be used to find out who does.
+ */
+export async function sendPanditEmailCode(email: string): Promise<void> {
+  const pandit = await findPandit({ email });
+  if (!pandit || pandit.status !== "active" || !pandit.emailVerified) {
+    logger.warn(`Pandit sign-in code asked for ${email}, which is not an active Pandit with that verified email, so no email was sent.`);
+    return;
+  }
+  await sendEmailCode(email, "pandit");
+}
+
+/** POST /auth/pandit/email-code/verify — sign a Pandit in with the emailed code. */
+export async function loginPanditWithEmailCode({ email, code }: PanditEmailCodeVerifyInput) {
+  await checkEmailCode(email, code, "pandit");
+
+  const pandit = await findPandit({ email });
+  if (!pandit || !pandit.emailVerified) {
+    throw new AppError("This email is not registered for the Pandit Dashboard.", 403);
+  }
+  return startPanditSession(pandit);
+}
+
+/**
+ * POST /auth/pandit/otp/verify — sign a Pandit in with a Firebase phone-OTP
+ * token. The number must belong to an existing Pandit account.
+ */
+export async function loginPanditWithOtp(idToken: string) {
+  const { phone, firebaseUid } = await verifyOtpToken(idToken);
+
+  const pandit = await findPandit({ phone });
+  if (!pandit) throw new AppError("This mobile number is not registered as a Nitya Samagri Pandit partner.", 403);
+
+  pandit.firebaseUid = firebaseUid;
+  pandit.isVerified = true;
+  return startPanditSession(pandit);
+}
+
 // ── Phone OTP login ───────────────────────────────────────────────────────────
 
 /**
  * Sign in with a Firebase phone-OTP token. A new phone number gets a new
- * customer account.
+ * customer account, linked to the Pandit whose referral code came with it.
  *
  * Proving the phone number also settles who owns an account whose phone was
  * never proven (older password sign-ups, or sign-ups verified by email
  * only): that password may have been set by someone else. The first OTP sign-in
  * therefore removes it, and the account continues with OTP login.
  */
-export async function loginWithOtp(idToken: string) {
+export async function loginWithOtp(idToken: string, referral?: ReferralInput) {
   const { phone, firebaseUid } = await verifyOtpToken(idToken);
 
   let user = await User.findOne({ phone }).select("+password");
@@ -382,6 +476,7 @@ export async function loginWithOtp(idToken: string) {
       loyaltyPoints: WELCOME_POINTS,
       name: "New User",
     });
+    await attachReferral(user._id, referral);
   } else {
     // Staff sign in on the admin panel only — a storefront token must never carry a staff role.
     if (isStaffRole(user.role)) throw new AppError("Staff accounts sign in on the admin panel.", 403);
@@ -431,6 +526,17 @@ export async function refresh(refreshToken: string) {
 
 export function logout(userId: string) {
   return revokeSessions(userId);
+}
+
+/**
+ * "Sign out other devices": every existing session ends and the device that
+ * asked gets a fresh one, which it must save in place of its old tokens.
+ */
+export async function renewSession(userId: string) {
+  const user = await User.findById(userId).select("role status").lean();
+  if (!user || user.status !== "active") throw new AppError("Account is not active", 401);
+  await revokeSessions(userId);
+  return startSession(userId, user.role);
 }
 
 // ── Own profile ───────────────────────────────────────────────────────────────

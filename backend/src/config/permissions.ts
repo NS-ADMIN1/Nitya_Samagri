@@ -24,6 +24,8 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "users.view", label: "View customer accounts", group: "Customers" },
   { key: "users.manage", label: "Block/unblock customers, edit loyalty", group: "Customers" },
   { key: "pandits.manage", label: "Manage pandit bookings & availability", group: "Bookings" },
+  { key: "partners.manage", label: "Add pandit partners, set commission rates & verify their details", group: "Pandit partners" },
+  { key: "payouts.manage", label: "Send, mark paid & reject pandit payouts", group: "Pandit partners" },
   { key: "reports.view", label: "View analytics & reports", group: "Insights" },
   { key: "team.manage", label: "Add/edit team members & create roles", group: "Admin" },
   { key: "settings.manage", label: "Change store-wide settings", group: "Admin" },

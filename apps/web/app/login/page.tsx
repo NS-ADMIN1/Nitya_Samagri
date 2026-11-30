@@ -23,6 +23,10 @@
 //
 // After login the customer returns to where they came from:
 //   /login?next=/cart  →  back to the cart.
+//
+// A visitor who arrived through a Pandit's QR code or link (lib/referral.ts)
+// carries that referral code; it goes with the two calls that can create an
+// account, and is forgotten once anyone signs in on this device.
 
 import { Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
@@ -31,6 +35,7 @@ import type { ConfirmationResult } from "firebase/auth";
 import { apiFetch, isLoggedIn, saveSession, toE164Phone, updateStoredUser } from "../../lib/auth";
 import type { SessionUser } from "../../lib/auth";
 import { sendFirebaseOtp } from "../../lib/firebase";
+import { clearReferral, getReferral } from "../../lib/referral";
 import { BRAND } from "../../lib/theme";
 import OtpInput from "../../components/ui/OtpInput";
 
@@ -179,8 +184,10 @@ function LoginForm() {
 
   const finish = () => router.replace(next);
 
-  const startSession = (data: Session) =>
+  const startSession = (data: Session) => {
     saveSession({ accessToken: data.accessToken, refreshToken: data.refreshToken }, data.user);
+    clearReferral(); // used up: only a brand-new account can be linked to a Pandit
+  };
 
   // ── Mobile ─────────────────────────────────────────────────────────────────
 
@@ -215,7 +222,8 @@ function LoginForm() {
     }
     const { ok, body } = await apiFetch<{ data: OtpLoginData }>("/auth/otp/verify", {
       method: "POST",
-      body: JSON.stringify({ idToken }),
+      // A first sign-in creates the account, so it carries the Pandit referral, if any.
+      body: JSON.stringify({ idToken, referral: getReferral() ?? undefined }),
     });
     if (!ok) throw new Error(body.message || "We couldn't verify the OTP. Please try again.");
 
@@ -360,6 +368,7 @@ function LoginForm() {
           phone: e164,
           email: email.trim(),
           emailToken: emailTokenRef.current,
+          referral: getReferral() ?? undefined,
         }),
       });
       if (!ok || !body.data) {

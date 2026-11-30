@@ -61,6 +61,8 @@ RUN addgroup --system --gid 1001 nodejs \
 COPY --from=builder --chown=nodejs:nodejs /app/node_modules         ./node_modules
 COPY --from=builder --chown=nodejs:nodejs /app/backend/dist         ./backend/dist
 COPY --from=builder --chown=nodejs:nodejs /app/backend/package.json ./backend/package.json
+# Fonts and logo for the Pandit QR card and payout statement (read at run time)
+COPY --from=builder --chown=nodejs:nodejs /app/backend/assets       ./backend/assets
 
 WORKDIR /app/backend
 
@@ -98,4 +100,3 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
 
 ENTRYPOINT ["./entrypoint.sh"]
 CMD ["node", "dist/server.js"]
-

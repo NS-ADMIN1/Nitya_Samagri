@@ -79,6 +79,25 @@ const EnvSchema = z.object({
   // bucket's own address.
   MEDIA_BASE_URL: z.string().url().optional().or(z.literal("")),
 
+  // Pandit partner programme.
+  // The storefront a Pandit's QR code and link open (https://nityasamagri.in/r/NSP1042).
+  STORE_URL: z.string().url().default("https://nityasamagri.in"),
+  // The Pandit Dashboard, for links in emails sent to Pandits.
+  PANDIT_APP_URL: z.string().url().default("https://panditji.nityasamagri.in"),
+  // This API's own public address, for links in emails that open an API
+  // route directly (a Pandit confirming a new email address).
+  API_PUBLIC_URL: z.string().url().default("https://api.adminns.in"),
+  // 64 hex characters (32 bytes) that encrypt Pandit bank account and PAN
+  // numbers. Without it the API still runs, but those numbers can't be saved.
+  // Never change it once numbers are saved — they could no longer be read.
+  // Generate one with:
+  //   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+  PAYOUT_DATA_KEY: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, "PAYOUT_DATA_KEY must be 64 hex characters")
+    .optional()
+    .or(z.literal("").transform(() => undefined)),
+
   // Firebase — phone OTP auth (Firebase sends the SMS client-side; backend
   // verifies the returned ID token via Admin SDK) + optional push notifications.
   // Required in production since auth.routes.ts's OTP flow depends on it.

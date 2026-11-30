@@ -12,9 +12,9 @@ built the same way as `apps/admin`. It talks to the `backend` API over REST.
 
 Approved UI/UX design: https://claude.ai/artifact/JHsR6jQtXGb9SoJBzcKceq
 
-> **Status:** the frontend is complete, but the backend Pandit module it
-> calls does not exist yet (see [Backend routes this portal needs](#backend-routes-this-portal-needs)).
-> Until it is built, sign-in answers "not found".
+> **Status:** the frontend is complete and the backend routes it calls are
+> built (`backend/src/modules/pandit`, see [Backend routes](#backend-routes)).
+> Not deployed yet — see [Known gaps](#known-gaps).
 
 ## Stack
 
@@ -132,17 +132,20 @@ OTP only, no passwords — the same model as the storefront and the admin panel:
 - **Email:** `POST /auth/pandit/email-code/send`, then `POST /auth/pandit/email-code/verify`.
 
 Only accounts the Super Admin has created and approved (role `pandit`) may
-sign in. These routes must never create an account. The session (access +
+sign in, and email sign-in works for the Pandit's verified email only.
+These routes never create an account. The session (access +
 refresh token) is kept in `localStorage` under `nitya_pandit_session`;
 `lib/api.ts` renews it with `POST /auth/refresh` and `PanditShell` signs the
 Pandit out if the server refuses it. Logout calls `POST /auth/logout` and
 clears every cached screen.
 
-## Backend routes this portal needs
+## Backend routes
 
-None of these exist yet; they are the contract for the backend Pandit module.
-All are under `/api/v1`, need a valid Pandit token (except the three sign-in
-routes), and return `{ data: … }`. The exact shapes are the TypeScript
+Built in `backend/src/modules/pandit` (and the three sign-in routes in
+`backend/src/modules/auth`). All are under `/api/v1`, need a valid Pandit
+token (except the three sign-in routes and the email confirmation link), and
+return `{ data: … }`. `POST /pandit/sessions/logout-others` returns fresh
+tokens for the device that asked, which `lib/profile.ts` saves. The exact shapes are the TypeScript
 interfaces in the `lib/` file named in the last column.
 
 | Route | Used by | Shape in |
@@ -184,13 +187,10 @@ which the backend works out in Indian time.
 
 ## Known gaps
 
-1. **Backend Pandit module not built** (all routes above), so nothing loads yet.
-   The backend already has the `pandit` role and a `PanditProfile` model, but
-   customer sign-in refuses non-customers by email and creates customer
-   accounts by mobile, and staff sign-in only accepts staff.
-2. **Super Admin pages in `apps/admin` not built:** create/approve Pandits,
-   set rates, approve payouts, QR performance, reports.
-3. **Not deployed yet.** The live address is **https://panditji.nityasamagri.in**
+1. **Super Admin pages in `apps/admin` not built:** adding and approving
+   Pandits, rates, bank/UPI checks, payouts, announcements. The API they need
+   is ready at `/api/v1/admin/pandits` (`backend/src/modules/pandit-admin`).
+2. **Not deployed yet.** The live address is **https://panditji.nityasamagri.in**
    (not `panditji.adminns.in`). Still to do in the deploy step:
    - DNS record for `panditji.nityasamagri.in`, an Nginx site and its SSL certificate;
    - a docker-compose service and a GitHub Actions workflow, passing the
@@ -200,9 +200,12 @@ which the backend works out in Indian time.
    - add `https://panditji.nityasamagri.in` to the backend's `ALLOWED_ORIGINS`
      on the live server, or the browser blocks every call to `api.adminns.in`.
      (`http://localhost:3002` is already in the backend's default list.)
-4. **Business rules shown in screens still to confirm** (they come from the
-   backend, so only wording may change): approval 7 days after delivery,
-   payout day, ₹500 minimum, processing days.
+3. **Business rules come from the backend** (`PanditProgram` settings, changed
+   by the Super Admin): approval 7 days after delivery, payouts on the 1st,
+   ₹500 minimum, 2 working days to send, 5% starting rate, commission on every
+   order of a referred customer. Screens show whatever the backend sends.
+4. **WhatsApp notifications:** the choice is saved, but nothing is sent yet —
+   the backend has no WhatsApp connection.
 5. **Changing the mobile number** goes through support (email link), because
    it is the sign-in number and needs a backend OTP step first.
 6. **Hindi** is on the sign-in screen only; the rest of the portal is English.

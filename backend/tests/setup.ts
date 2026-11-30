@@ -24,3 +24,7 @@ process.env.FIREBASE_PRIVATE_KEY = process.env.FIREBASE_PRIVATE_KEY || "-----BEG
 // assertion that needed Razorpay.
 process.env.RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || "rzp_test_fake_key_id";
 process.env.RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || "fake_test_secret";
+
+// Encrypts Pandit bank and PAN numbers (utils/crypto.ts). A fixed test key,
+// never used anywhere real.
+process.env.PAYOUT_DATA_KEY = process.env.PAYOUT_DATA_KEY || "0123456789abcdef".repeat(4);

@@ -32,6 +32,7 @@ import {
 import { clearProductCache } from "../../cache/product.cache";
 import { assertCouponUsable } from "../coupons/coupon.service";
 import { releaseOrderHolds, reserveStock } from "./order.stock";
+import { syncCommissionInBackground } from "../pandit/commission.service";
 import { AdminOrdersQuery, CreateOrderInput, MyOrdersQuery, UpdateStatusInput } from "./order.schema";
 
 type OrderStatus = IOrder["status"];
@@ -206,6 +207,7 @@ export async function createOrder(userId: string, input: CreateOrderInput) {
 
   await clearProductCache(lines.map((l) => l.productId));
   notifyOrderPlaced(order, placed.items);
+  syncCommissionInBackground(order._id as Types.ObjectId); // a referred customer's order earns its Pandit commission
 
   return { ...order.toObject(), items: placed.items };
 }
@@ -315,6 +317,7 @@ async function cancelAndSettle(
 
   await clearProductCache(result.restocked);
   notifyStatusChanged(order, { email: options.email });
+  syncCommissionInBackground(order._id as Types.ObjectId); // a cancelled order's Pandit commission ends
 
   const paidOnline = ["paid", "partially_refunded"].includes(order.paymentStatus) && !!order.razorpayPaymentId;
   if (!paidOnline) return { refund: "none" };
@@ -444,6 +447,7 @@ async function applyStatus(orderDbId: Types.ObjectId, change: StatusChange, loca
   const order = result.order as IOrder;
   await clearProductCache(result.restocked);
   notifyStatusChanged(order, { location });
+  syncCommissionInBackground(order._id as Types.ObjectId); // delivered starts the approval clock; returned/refunded ends it
   return order;
 }
 

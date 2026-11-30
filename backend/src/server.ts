@@ -6,6 +6,8 @@ import { env } from "./config/env";
 import { connectDatabase, disconnectDatabase } from "./config/database";
 import { redis } from "./config/redis";
 import { startUnpaidOrdersJob, stopUnpaidOrdersJob } from "./jobs/unpaidOrders.job";
+import { startPanditCommissionsJob, stopPanditCommissionsJob } from "./jobs/panditCommissions.job";
+import { startPanditPayoutsJob, stopPanditPayoutsJob } from "./jobs/panditPayouts.job";
 
 // This is the process entrypoint. app.ts only builds the Express app;
 // everything that has a side effect on the outside world — opening a
@@ -31,11 +33,15 @@ async function start() {
 
   // ── Background jobs ──────────────────────────────────────────────────────
   startUnpaidOrdersJob();
+  startPanditCommissionsJob(); // hourly: keep Pandit commissions in step with orders, approve due ones
+  startPanditPayoutsJob();     // hourly check; runs the monthly Pandit payouts once, from payout day
 
   // ── Graceful shutdown ────────────────────────────────────────────────────
   const shutdown = async (signal: string) => {
     logger.info(`${signal} received, shutting down gracefully...`);
     stopUnpaidOrdersJob();
+    stopPanditCommissionsJob();
+    stopPanditPayoutsJob();
     server.close(async () => {
       await disconnectDatabase();
       redis.disconnect();

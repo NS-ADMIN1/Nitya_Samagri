@@ -25,6 +25,11 @@ export interface IUser extends Document {
   firebaseUid?: string;
   fcmTokens: string[];
   lastLoginAt?: Date;
+  // Customers only: the Pandit whose QR code or link brought them to the
+  // store. Set once, when the account is created, and never moved.
+  referredBy?: Types.ObjectId;
+  referralSource?: "qr" | "link";
+  referredAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -48,9 +53,15 @@ const userSchema = new Schema<IUser>(
     firebaseUid: { type: String, index: true, sparse: true },
     fcmTokens: [{ type: String }],
     lastLoginAt: { type: Date },
+    referredBy: { type: Schema.Types.ObjectId, ref: "User" },
+    referralSource: { type: String, enum: ["qr", "link"] },
+    referredAt: { type: Date },
   },
   { timestamps: true }
 );
+
+// A Pandit's referred customers, newest first (Referrals page).
+userSchema.index({ referredBy: 1, referredAt: -1 }, { partialFilterExpression: { referredBy: { $exists: true } } });
 
 export const User = model<IUser>("User", userSchema);
 export type UserId = Types.ObjectId;
