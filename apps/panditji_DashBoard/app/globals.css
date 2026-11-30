@@ -1,0 +1,85 @@
+/* apps/panditji_DashBoard/app/globals.css */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── CSS variables — navy + gold on off-white, saffron highlights ──────────
+   Same values as tailwind.config.ts and lib/theme.ts. */
+:root {
+  --font-inter:    'Inter', system-ui, sans-serif;
+  --font-playfair: 'Playfair Display', Georgia, serif;
+
+  --color-navy:        #071C42;
+  --color-gold:        #D6AF43;
+  --color-saffron:     #F28C28;
+  --color-saffron-ink: #B4530A;
+  --color-bg:          #F8F8F5;
+  --color-card:        #FFFFFF;
+  --color-mist:        #F1F2F4;
+  --color-line:        #E4E5E8;
+  --color-field:       #C9CCD3;
+  --color-text:        #071C42;
+  --color-text-mid:    #4A5470;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+
+body {
+  font-family:      var(--font-inter);
+  background-color: var(--color-bg);
+  color:            var(--color-text);
+  line-height:      1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6 { color: var(--color-text); line-height: 1.2; }
+
+a { color: var(--color-navy); text-decoration: none; }
+
+img, video { max-width: 100%; height: auto; display: block; }
+
+button { cursor: pointer; font-family: inherit; border: none; background: transparent; }
+button:disabled { cursor: not-allowed; }
+input, textarea, select { font-family: inherit; font-size: inherit; }
+
+/* Scrollbar */
+::-webkit-scrollbar       { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--color-mist); }
+::-webkit-scrollbar-thumb { background: var(--color-field); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-text-mid); }
+
+/* Keyboard focus: always visible, on light and on navy backgrounds */
+:focus-visible { outline: 2px solid var(--color-saffron); outline-offset: 2px; }
+
+/* Money and counts line up in tables and cards */
+.num { font-variant-numeric: tabular-nums; }
+
+/* Loading placeholder (components/ui/Skeleton.tsx) */
+@keyframes ns-shimmer {
+  from { background-position: 200% 0; }
+  to   { background-position: -200% 0; }
+}
+.ns-skeleton {
+  border-radius: 6px;
+  background: linear-gradient(90deg, #EEEFF2 25%, #F7F7F9 50%, #EEEFF2 75%);
+  background-size: 200% 100%;
+  animation: ns-shimmer 1.2s linear infinite;
+}
+
+/* Table defaults */
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; }
+
+/* Motion: respect the device setting */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+/* Keep bank details and other private data off printouts where marked */
+@media print {
+  .no-print { display: none !important; }
+}
