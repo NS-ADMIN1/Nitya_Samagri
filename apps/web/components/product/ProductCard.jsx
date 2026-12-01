@@ -14,6 +14,8 @@ import PhotoPlaceholder from "../ui/PhotoPlaceholder";
 export default function ProductCard({ product }) {
   const addItem = useCartStore((s) => s.addItem);
   const [added, setAdded] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState("");
   const timer = useRef(null);
 
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -22,8 +24,16 @@ export default function ProductCard({ product }) {
   const discount = discountPercent(product.mrp, product.price);
   const hasVariants = product.variants.length > 0;
 
-  const handleAdd = () => {
-    addItem(toCartItem(product));
+  // "Added" shows only once the cart (the server's, when signed in) has it.
+  const handleAdd = async () => {
+    setAdding(true);
+    setError("");
+    const result = await addItem(toCartItem(product));
+    setAdding(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
     setAdded(true);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setAdded(false), 1500);
@@ -86,6 +96,7 @@ export default function ProductCard({ product }) {
           <button
             type="button"
             onClick={handleAdd}
+            disabled={adding}
             aria-live="polite"
             className={`btn mt-1.5 min-h-[44px] w-full px-3 ${added ? "btn-navy" : "btn-gold"}`}
           >
@@ -93,10 +104,17 @@ export default function ProductCard({ product }) {
               <>
                 <Icon name="check" size={16} /> Added
               </>
+            ) : adding ? (
+              "Adding…"
             ) : (
               "Add to cart"
             )}
           </button>
+        )}
+        {error && (
+          <p role="alert" className="text-[12px] font-semibold text-danger">
+            {error}
+          </p>
         )}
       </div>
     </article>

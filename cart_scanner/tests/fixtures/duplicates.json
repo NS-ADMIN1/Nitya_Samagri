@@ -1,0 +1,45 @@
+{
+  "readable": true,
+  "lines": [
+    {
+      "written": "Kapoor",
+      "name": "Kapoor",
+      "quantity": null,
+      "size": null,
+      "language": "en",
+      "confidence": "high"
+    },
+    {
+      "written": "kapoor x2",
+      "name": "Kapoor",
+      "quantity": 2,
+      "size": null,
+      "language": "en",
+      "confidence": "high"
+    },
+    {
+      "written": "Ghee 1kg",
+      "name": "Ghee",
+      "quantity": null,
+      "size": "1kg",
+      "language": "en",
+      "confidence": "high"
+    },
+    {
+      "written": "ghee 1 kg",
+      "name": "Ghee",
+      "quantity": null,
+      "size": "1 kg",
+      "language": "en",
+      "confidence": "medium"
+    },
+    {
+      "written": "Ghee 500g",
+      "name": "Ghee",
+      "quantity": null,
+      "size": "500g",
+      "language": "en",
+      "confidence": "high"
+    }
+  ]
+}

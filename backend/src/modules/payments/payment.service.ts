@@ -21,6 +21,7 @@ import { BEFORE_SHIPPING, ORDER_STAFF_ROLES } from "../orders/order.rules";
 import { clearProductCache } from "../../cache/product.cache";
 import { releaseOrderHolds } from "../orders/order.stock";
 import { syncCommissionInBackground } from "../pandit/commission.service";
+import { removeOrderedItemsInBackground } from "../cart/cart.service";
 import {
   alertTeam,
   notifyPaymentFailed,
@@ -183,6 +184,7 @@ async function recordCapturedPayment(orderDbId: Types.ObjectId, payment: Capture
   } else {
     notifyPaymentReceived(order, payment.paymentId);
     syncCommissionInBackground(order._id as Types.ObjectId); // a paid online order now earns its Pandit commission
+    removeOrderedItemsInBackground(order._id as Types.ObjectId); // paid, so its items leave the customer's cart
   }
   return true;
 }

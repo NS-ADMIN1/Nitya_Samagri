@@ -139,6 +139,48 @@ Changed: products now carry `images`, `imageUrl`, `rating` and
   that fails, the order timeline says so and the team is alerted.
 - **Cash on delivery** orders become paid when marked delivered.
 
+### Cart (signed-in customers)
+
+The cart of a signed-in customer is kept on the server (`modules/cart`,
+model `Cart`, one per customer), so it is the same on every device. All
+routes need a login and only touch the cart of the person in the token.
+
+| Endpoint | For |
+|---|---|
+| `GET /cart` | The cart with live name, photo, price, stock and status per line, plus totals |
+| `POST /cart/items` | Add one product `{ productId, variantId?, qty, seenPrice? }`; refused with a reason if it can't be added |
+| `POST /cart/items/bulk` | "Add selected" / "Add all": `{ items: [...] }`, each added or refused on its own |
+| `PATCH /cart/items/:id` | Change a line's quantity (checked against stock) |
+| `DELETE /cart/items/:id` | Remove a line |
+| `DELETE /cart` | Empty the cart |
+| `POST /cart/merge` | Move a guest's browser cart in at sign-in; takes what fits |
+
+- A line stores only product, pack size and quantity. Price and stock are
+  read fresh every time, and checkout prices the order from the database
+  again. `seenPrice` is never used as a price — only compared, so the
+  answer can say "the price has changed since you saw it".
+- Each line has a `status`: `ok`, or why it can't be bought as it is
+  (`out_of_stock`, `not_enough_stock`, `not_for_sale`, `not_found`, …) with a
+  `message`. Totals count only `ok` lines, worked out as checkout does.
+- Limits (`modules/cart/cart.rules.ts`): 50 of one item, 60 different items,
+  40 items per bulk request.
+- Ordered items leave the cart when a cash-on-delivery order is placed, or
+  when an online order is paid — not before, so a failed payment loses nothing.
+
+### Matching shopping-list names (`POST /products/match`)
+
+For the AI list scanner (`cart_scanner/`) and the storefront's "search
+again". Signed-in customers only. Send up to 30 names:
+`{ items: [{ name, alternatives?, sizeHint? }] }`. For each name the answer
+has `status` (`matched` / `not_found`), the active products that match
+(brand, photo, and per pack size: `variantId`, price, MRP, discount,
+stock), and `sizes` — the pack sizes on offer, grouped across products so
+"1 kg" and "1000 g" are one choice — plus `suggestedSize` when the size
+written on the list is one we stock. Nothing is invented: names are matched
+on product names and search tags (`modules/products/product.match.ts`).
+Hindi or Hinglish names (e.g. "सरसों तेल", "sarso tel") match when they
+are in a product's search tags in the admin panel.
+
 ### Photo uploads (AWS S3)
 
 Photos go from the admin's browser straight to the bucket; the API only

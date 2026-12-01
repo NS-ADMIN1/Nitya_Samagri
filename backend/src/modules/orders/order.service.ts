@@ -33,6 +33,7 @@ import { clearProductCache } from "../../cache/product.cache";
 import { assertCouponUsable } from "../coupons/coupon.service";
 import { releaseOrderHolds, reserveStock } from "./order.stock";
 import { syncCommissionInBackground } from "../pandit/commission.service";
+import { removeOrderedItemsInBackground } from "../cart/cart.service";
 import { AdminOrdersQuery, CreateOrderInput, MyOrdersQuery, UpdateStatusInput } from "./order.schema";
 
 type OrderStatus = IOrder["status"];
@@ -208,6 +209,9 @@ export async function createOrder(userId: string, input: CreateOrderInput) {
   await clearProductCache(lines.map((l) => l.productId));
   notifyOrderPlaced(order, placed.items);
   syncCommissionInBackground(order._id as Types.ObjectId); // a referred customer's order earns its Pandit commission
+  // Cash on delivery is done once placed, so its items leave the cart now.
+  // An online order's items stay in the cart until it is paid (payment.service.ts).
+  if (input.paymentMethod === "cod") removeOrderedItemsInBackground(order._id as Types.ObjectId);
 
   return { ...order.toObject(), items: placed.items };
 }

@@ -83,9 +83,25 @@ export const AdminProductQuerySchema = z.object({
   sortOrder:   z.enum(["asc", "desc"]).default("desc"),
 });
 
+// The list scanner (cart_scanner) and the storefront's "search again":
+// names from a shopping list → real catalogue products (product.match.ts).
+export const ProductMatchSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        name:         z.string().trim().min(1).max(80),
+        alternatives: z.array(z.string().trim().min(1).max(80)).max(5).optional(), // other spellings read, e.g. Hindi
+        sizeHint:     z.string().trim().max(30).optional(), // the size written on the list, e.g. "1 kg"
+      })
+    )
+    .min(1)
+    .max(30),
+});
+
 export type ProductCreateInput = z.infer<typeof ProductCreateSchema>;
 export type ProductUpdateInput = z.infer<typeof ProductUpdateSchema>;
 export type ProductQuery       = z.infer<typeof ProductQuerySchema>;
 export type AdminProductQuery  = z.infer<typeof AdminProductQuerySchema>;
+export type ProductMatchInput  = z.infer<typeof ProductMatchSchema>;
 export type VariantInput       = z.infer<typeof VariantSchema>;
 export type ImageInput         = z.infer<typeof ImageSchema>;

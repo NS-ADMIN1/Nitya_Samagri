@@ -111,6 +111,41 @@ services:
     image: docker.io/nsadmin1/panditji:latest
     container_name: nityasamagri_panditji
 
+  # ── AI list scanner (listscanner.nityasamagri.in) — ONE container ─────────────
+  # The Python service in /cart_scanner, image nsadmin1/list_scanner. Not a
+  # blue/green pair, for the same reason as panditji above; list_scanner.yml
+  # replaces it in place. Nginx reaches it on list_scanner:5100 — no host port.
+  #
+  # GEMINI_API_KEY comes from devops/docker/.env on the server (the file Docker
+  # Compose reads for ${...} values; git ignores it). list_scanner.yml writes it
+  # there from the GEMINI_API_KEY GitHub secret on every deploy. Not an
+  # env_file: on purpose — a missing env_file makes Docker Compose refuse to
+  # run at all, which would also stop the api/web/admin deploys.
+  # Without a key the scanner still runs: typed lists work, photo scans are off.
+  list_scanner:
+    image: docker.io/nsadmin1/list_scanner:latest
+    container_name: nityasamagri_list_scanner
+    restart: unless-stopped
+    environment:
+      GEMINI_API_KEY:      ${GEMINI_API_KEY:-}
+      # The API it checks logins with and matches products against. It reads
+      # the live colour from Nginx's pointer file (mounted below), so it
+      # follows blue/green flips and rollbacks; api_blue is only the fallback.
+      BACKEND_API_URL:     http://api_blue:4000/api/v1
+      BACKEND_ACTIVE_FILE: /run/nginx-active/api-backend.conf
+      # The backend's Redis, for the daily photo-scan limit per customer.
+      REDIS_HOST:          redis
+      REDIS_PORT:          "6379"
+      REDIS_PASSWORD:      ${REDIS_PASSWORD:-nityasamagri_redis}
+      ALLOWED_ORIGINS:     https://nityasamagri.in,https://www.nityasamagri.in
+    volumes:
+      - ../nginx/active:/run/nginx-active:ro
+    networks:
+      - nityasamagri
+    depends_on:
+      redis:
+        condition: service_healthy
+
   # ── Smoke-test runner ─────────────────────────────────────────────────────────
   # A throwaway container attached to the same internal network, used to curl
   # the *idle* color directly (e.g. http://api_green:4000/health) before it

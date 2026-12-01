@@ -15,9 +15,12 @@
 #                                        default (SKIP_PANDITJI=1), so the
 #                                        existing workflows don't start
 #                                        checking it; panditji.yml sets it to "0"
+#   SKIP_LIST_SCANNER                  - the list scanner check is OFF by
+#                                        default too; list_scanner.yml sets it to "0"
 #   SMOKE_TEST_RETRIES                 - attempts per check (default 5)
 #   SMOKE_TEST_RETRY_DELAY             - seconds between attempts (default 5)
-#   API_HEALTH_URL / WEB_URL / ADMIN_URL / CHATBOT_HEALTH_URL / PANDITJI_URL
+#   API_HEALTH_URL / WEB_URL / ADMIN_URL / CHATBOT_HEALTH_URL / PANDITJI_URL /
+#   LIST_SCANNER_HEALTH_URL
 #       - override the URL checked for that service
 #       - defaults are the production domains from DEPLOYMENT_GUIDE.md
 #       - CHATBOT_HEALTH_URL is NEW (chatbot service didn't exist in the
@@ -34,6 +37,7 @@ ADMIN_URL="${ADMIN_URL:-https://adminns.in}"
 CHATBOT_HEALTH_URL="${CHATBOT_HEALTH_URL:-https://chat.nityasamagri.in/health}"
 # /login, not / — the portal's / is only a redirect to /login.
 PANDITJI_URL="${PANDITJI_URL:-https://panditji.nityasamagri.in/login}"
+LIST_SCANNER_HEALTH_URL="${LIST_SCANNER_HEALTH_URL:-https://listscanner.nityasamagri.in/health}"
 
 FAILED=0
 
@@ -89,6 +93,12 @@ if [ "${SKIP_PANDITJI:-1}" = "1" ]; then
   echo "── Pandit Portal: skipped"
 else
   check "Pandit Portal" "$PANDITJI_URL" || FAILED=1
+fi
+
+if [ "${SKIP_LIST_SCANNER:-1}" = "1" ]; then
+  echo "── List scanner: skipped"
+else
+  check "List scanner health" "$LIST_SCANNER_HEALTH_URL" '"status":"ok"' || FAILED=1
 fi
 
 echo ""

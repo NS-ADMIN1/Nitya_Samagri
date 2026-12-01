@@ -1,0 +1,76 @@
+{
+  "readable": true,
+  "lines": [
+    {
+      "written": "Desi ghee 1 kg",
+      "name": "Desi Ghee",
+      "alternatives": [
+        "घी",
+        "Ghee"
+      ],
+      "quantity": null,
+      "size": "1 kg",
+      "language": "hinglish",
+      "confidence": "high"
+    },
+    {
+      "written": "Kapoor",
+      "name": "Kapoor",
+      "alternatives": [
+        "Camphor",
+        "कपूर"
+      ],
+      "quantity": null,
+      "size": null,
+      "language": "hinglish",
+      "confidence": "high"
+    },
+    {
+      "written": "Agarbati",
+      "name": "Agarbatti",
+      "alternatives": [
+        "Incense sticks",
+        "अगरबत्ती"
+      ],
+      "quantity": null,
+      "size": null,
+      "language": "hinglish",
+      "confidence": "medium"
+    },
+    {
+      "written": "Sarso tel",
+      "name": "Mustard Oil",
+      "alternatives": [
+        "Sarso Tel",
+        "सरसों तेल"
+      ],
+      "quantity": null,
+      "size": null,
+      "language": "hinglish",
+      "confidence": "high"
+    },
+    {
+      "written": "Kapoor",
+      "name": "Kapoor",
+      "alternatives": [
+        "Camphor"
+      ],
+      "quantity": null,
+      "size": null,
+      "language": "hinglish",
+      "confidence": "high"
+    },
+    {
+      "written": "Mishri",
+      "name": "Mishri",
+      "alternatives": [
+        "Rock Sugar",
+        "मिश्री"
+      ],
+      "quantity": null,
+      "size": null,
+      "language": "hinglish",
+      "confidence": "low"
+    }
+  ]
+}

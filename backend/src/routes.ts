@@ -8,6 +8,7 @@ import { Router } from "express";
 import authRoutes         from "./modules/auth/auth.routes";
 import customerRoutes     from "./modules/customers/customer.routes";
 import addressRoutes      from "./modules/addresses/address.routes";
+import cartRoutes         from "./modules/cart/cart.routes";
 import productRoutes      from "./modules/products/product.routes";
 import inventoryRoutes    from "./modules/inventory/inventory.routes";
 import categoryRoutes     from "./modules/categories/category.routes";
@@ -31,6 +32,7 @@ const router = Router();
 router.use("/auth/admin/users", customerRoutes); // before "/auth" — the admin panel's customer list
 router.use("/auth",         authRoutes);
 router.use("/addresses",    addressRoutes);
+router.use("/cart",         cartRoutes);     // a signed-in customer's own cart
 router.use("/products",     inventoryRoutes); // stock routes first; the rest falls through to products
 router.use("/products",     productRoutes);
 router.use("/categories",   categoryRoutes);

@@ -1,0 +1,38 @@
+{
+  "readable": true,
+  "lines": [
+    {
+      "written": "Cow Ghee - 500 g",
+      "name": "Ghee",
+      "alternatives": [
+        "Cow Ghee"
+      ],
+      "quantity": null,
+      "size": "500 g",
+      "language": "en",
+      "confidence": "high"
+    },
+    {
+      "written": "Camphor tablets x2",
+      "name": "Kapoor",
+      "alternatives": [
+        "Camphor"
+      ],
+      "quantity": 2,
+      "size": null,
+      "language": "en",
+      "confidence": "high"
+    },
+    {
+      "written": "Roli",
+      "name": "Roli",
+      "alternatives": [
+        "Kumkum"
+      ],
+      "quantity": null,
+      "size": null,
+      "language": "hinglish",
+      "confidence": "high"
+    }
+  ]
+}

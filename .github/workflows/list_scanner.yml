@@ -1,0 +1,306 @@
+name: 🧾 Deploy List Scanner
+
+# AI list scanner (the Python service in /cart_scanner) → https://listscanner.nityasamagri.in
+# Own Docker image (nsadmin1/list_scanner) and ONE container on the server
+# (`list_scanner` in devops/docker/docker-compose.prod.yml — not blue/green,
+# see the note there). The storefront's /scan-list page calls it.
+#
+# Secret needed (repo Settings → Secrets and variables → Actions):
+#   GEMINI_API_KEY — written on every deploy into devops/docker/.env on the
+#   server, which Docker Compose reads for the container's settings.
+#
+# Before the first deploy (one-off, on the server / in DNS):
+#   a DNS A record for listscanner.nityasamagri.in and the SSL certificate
+#   expanded to include it — see cart_scanner/README.md → Deploy.
+
+on:
+  # "Run workflow" button on the Actions tab — redeploy the latest main
+  # without having to change a scanner file (e.g. after changing the secret).
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "cart_scanner/**"
+      - "devops/nginx/sites/list_scanner.conf"
+      - ".github/workflows/list_scanner.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "cart_scanner/**"
+
+permissions:
+  contents: read
+
+# Never two deploys of the scanner at once; a newer push waits its turn.
+concurrency:
+  group: list-scanner-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY:       docker.io
+  IMAGE_NAME:     nsadmin1/list_scanner
+  PYTHON_VERSION: "3.12"
+  APP_URL:        https://listscanner.nityasamagri.in
+
+jobs:
+  # ── Tests ──────────────────────────────────────────────────────────────────
+  # Gemini and the backend are faked in the tests, so no secret is needed here.
+  test:
+    name: 🧪 Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cart_scanner
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+          cache-dependency-path: |
+            cart_scanner/requirements.txt
+            cart_scanner/requirements-dev.txt
+
+      - run: pip install -r requirements-dev.txt
+      - run: python -m compileall -q src
+      - run: pytest
+
+  # ── Build & Push Docker Image ──────────────────────────────────────────────
+  build:
+    name: 🐳 Build & Push Docker Image
+    runs-on: ubuntu-24.04-arm
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # No secret goes into the image — the Gemini key is given to the
+      # container on the server, so the public Docker Hub image is safe.
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context:   ./cart_scanner
+          file:      ./cart_scanner/Dockerfile
+          push:      true
+          platforms: linux/arm64
+          tags:      ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          # Own cache scope, so this build and the other image builds don't
+          # keep overwriting each other's cache.
+          cache-from: type=gha,scope=list_scanner
+          cache-to:   type=gha,mode=max,scope=list_scanner
+
+  # ── Deploy to Lightsail ─────────────────────────────────────────────────────
+  deploy:
+    name: 🚀 Deploy to Lightsail
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    environment:
+      name: production
+      url: https://listscanner.nityasamagri.in/health
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          NEW_TAG:        ${{ github.sha }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        with:
+          host:     ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key:      ${{ secrets.SERVER_SSH_KEY }}
+          envs:     NEW_TAG,GEMINI_API_KEY
+          script: |
+            set -e
+            cd ~/Nitya_Samagri
+            git pull origin main
+
+            dc() {
+              docker compose -f devops/docker/docker-compose.dev.yml \
+                             -f devops/docker/docker-compose.prod.yml "$@"
+            }
+            IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
+            SITE="${{ env.APP_URL }}"
+            NGINX=nityasamagri_nginx
+            SCANNER=nityasamagri_list_scanner
+
+            # ── 1. Gemini key → devops/docker/.env ───────────────────────────
+            # Docker Compose reads ${GEMINI_API_KEY} for the container from this
+            # file (git ignores it). Only the GEMINI_API_KEY line is replaced;
+            # anything else already in the file is kept as it is.
+            if [ -z "$GEMINI_API_KEY" ]; then
+              echo "❌ The GEMINI_API_KEY secret is empty — add it in repo Settings → Secrets and variables → Actions."
+              exit 1
+            fi
+            ENV_FILE=devops/docker/.env
+            if [ -d "$ENV_FILE" ]; then
+              echo "❌ $ENV_FILE is a folder, not a file — remove it on the server and run this again."
+              exit 1
+            fi
+            touch "$ENV_FILE"
+            grep -v '^GEMINI_API_KEY=' "$ENV_FILE" > "$ENV_FILE.tmp" || true
+            printf "GEMINI_API_KEY='%s'\n" "$GEMINI_API_KEY" >> "$ENV_FILE.tmp"
+            mv "$ENV_FILE.tmp" "$ENV_FILE"
+            chmod 600 "$ENV_FILE"
+            echo "🔐 Gemini key synced into $ENV_FILE"
+
+            # ── 2. Pull the new image ────────────────────────────────────────
+            # Docker Hub sometimes drops a layer mid-download; retry with backoff.
+            for attempt in 1 2 3 4 5; do
+              echo "Pulling $IMAGE:$NEW_TAG (attempt $attempt/5)..."
+              if docker pull "$IMAGE:$NEW_TAG"; then
+                break
+              fi
+              if [ "$attempt" -eq 5 ]; then
+                echo "❌ docker pull failed after 5 attempts — the running scanner was not changed."
+                exit 1
+              fi
+              sleep $((attempt * 5))
+            done
+
+            # docker-compose.prod.yml runs the :latest tag — without retagging,
+            # `up -d` sees no change and silently keeps the old container.
+            docker tag "$IMAGE:$NEW_TAG" "$IMAGE:latest"
+
+            # ── 3. Start / replace the scanner container ─────────────────────
+            # One container, replaced in place (a few seconds' blip on scans only).
+            dc up -d --no-deps list_scanner
+
+            # ── 4. Make Nginx serve listscanner.nityasamagri.in ──────────────
+            if ! docker ps --format '{{.Names}}' | grep -qx "$NGINX"; then
+              echo "❌ Nginx ($NGINX) is not running, so no site is reachable."
+              echo "   Start it (Actions → Manual · Docker), then re-run this workflow."
+              exit 1
+            fi
+
+            # Test the config exactly as it is on disk, in a throwaway Nginx
+            # container with the same mounts and network. The live Nginx is
+            # only touched if this passes, so a bad config can never take the
+            # other sites down.
+            echo "Testing the Nginx config..."
+            if ! test_out=$(dc run --rm --no-deps -T -e NGINX_ENTRYPOINT_QUIET_LOGS=1 nginx nginx -t 2>&1); then
+              echo "❌ Nginx config test failed — Nginx was NOT changed, all other sites keep running:"
+              echo "$test_out"
+              exit 1
+            fi
+            echo "✅ Nginx config is valid."
+
+            # nginx.conf is mounted into the Nginx container as a single file.
+            # `git pull` replaces that file instead of editing it, so a running
+            # container keeps reading the OLD copy, and a reload never sees the
+            # new `include sites/list_scanner.conf`. So: if nginx.conf changed,
+            # recreate the container (1–2 s for all sites, normally only once);
+            # otherwise a reload (no interruption) picks up sites/*.conf changes.
+            if docker exec "$NGINX" cat /etc/nginx/nginx.conf | cmp -s - devops/nginx/nginx.conf; then
+              docker exec "$NGINX" nginx -s reload
+              echo "✅ Nginx reloaded."
+            else
+              echo "nginx.conf changed since Nginx started — recreating the Nginx container."
+              dc up -d --no-deps --force-recreate nginx
+              sleep 3
+              echo "✅ Nginx recreated with the current config."
+            fi
+
+            # ── 5. Health check ──────────────────────────────────────────────
+            # Retry: compose reports "Started" before uvicorn accepts requests.
+            echo "Waiting for $SITE/health ..."
+            HEALTHY=0
+            BODY=""
+            for attempt in 1 2 3 4 5 6; do
+              sleep 6
+              if BODY=$(curl -sf --max-time 10 "$SITE/health") && printf '%s' "$BODY" | grep -q '"status":"ok"'; then
+                echo "✅ Health check passed (attempt $attempt/6)."
+                HEALTHY=1
+                break
+              fi
+              echo "⏳ Health check attempt $attempt/6 failed, retrying..."
+            done
+
+            if [ "$HEALTHY" -ne 1 ]; then
+              echo "❌ $SITE did not come up healthy after 6 attempts (~36s)."
+              echo ""
+              echo "── Diagnostics: container status ──"
+              dc ps list_scanner
+
+              echo ""
+              echo "── Diagnostics: internal check (bypasses Nginx, SSL and DNS) ──"
+              if docker exec "$SCANNER" python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:5100/health", timeout=4)' > /dev/null 2>&1; then
+                echo "   ✅ The scanner responds on :5100 inside its container — the app is fine."
+                echo "      So it is DNS, the SSL certificate, or Nginx. Details:"
+                echo ""
+                echo "── Diagnostics: DNS ──"
+                getent hosts listscanner.nityasamagri.in \
+                  || echo "   ❌ listscanner.nityasamagri.in has no DNS record — add an A record pointing at this server."
+                echo ""
+                echo "── Diagnostics: what a browser sees (look for certificate errors) ──"
+                curl -sv --max-time 10 -o /dev/null "$SITE/health" 2>&1 \
+                  | grep -iE "resolve|connected to|subjectAltName|subject:|certificate|SSL|HTTP/" || true
+                echo "   If it says the name doesn't match the certificate, expand the"
+                echo "   certificate to include listscanner.nityasamagri.in (see cart_scanner/README.md)."
+                echo ""
+                echo "── Diagnostics: can Nginx reach the scanner container? ──"
+                if docker exec "$NGINX" wget -qO- http://list_scanner:5100/health > /dev/null 2>&1; then
+                  echo "   ✅ Yes — Nginx can reach list_scanner:5100."
+                else
+                  echo "   ❌ No — Nginx cannot reach list_scanner:5100 on the docker network."
+                fi
+                echo ""
+                echo "── Diagnostics: last 50 Nginx log lines ──"
+                dc logs --tail=50 nginx
+              else
+                echo "   ❌ The scanner does NOT respond on :5100 inside its own container — the app is failing to start."
+                echo ""
+                echo "── Diagnostics: last 100 log lines from list_scanner ──"
+                dc logs --tail=100 list_scanner
+              fi
+              exit 1
+            fi
+
+            # ── 6. Can it do its job? (warnings only, the deploy stands) ───────
+            if printf '%s' "$BODY" | grep -q '"photoScanning":true'; then
+              echo "✅ Photo scanning is on (Gemini key loaded)."
+            else
+              echo "⚠️  Photo scanning is OFF — the container has no Gemini key. Typed lists still work."
+              echo "   Check the GEMINI_API_KEY secret and devops/docker/.env on the server."
+            fi
+
+            # Every scan checks the customer's login and matches products on the
+            # live API colour — the same one Nginx points api.adminns.in at.
+            API_HOST=$(sed -n 's/.*"\([A-Za-z0-9_.-]*:[0-9]*\)".*/\1/p' devops/nginx/active/api-backend.conf)
+            API_HOST="${API_HOST:-api_blue:4000}"
+            if docker exec "$SCANNER" python -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=5)' "http://$API_HOST/health" > /dev/null 2>&1; then
+              echo "✅ The scanner can reach the live API ($API_HOST)."
+            else
+              echo "⚠️  The scanner cannot reach the live API ($API_HOST) — scans will fail with"
+              echo "   'shop unavailable' until it can. Check the API (Actions → Manual · Docker)."
+            fi
+
+            docker image prune -f
+            echo "✅ List scanner deployed: $SITE"
+
+      - name: Smoke test
+        run: |
+          chmod +x devops/scripts/smoke-test.sh
+          ./devops/scripts/smoke-test.sh
+        env:
+          SKIP_API:               "1"
+          SKIP_WEB:               "1"
+          SKIP_ADMIN:             "1"
+          SKIP_CHATBOT:           "1"
+          SKIP_PANDITJI:          "1"
+          SKIP_LIST_SCANNER:      "0"
+          SMOKE_TEST_RETRIES:     "6"
+          SMOKE_TEST_RETRY_DELAY: "8"

@@ -85,6 +85,8 @@ export default function ProductPage() {
   const [variant, setVariant] = useState(null); // selected pack size, if the product has any
   const [qty, setQty] = useState(1);
   const [added, setAdded] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [cartError, setCartError] = useState("");
   const addedTimer = useRef(null);
 
   useEffect(() => () => clearTimeout(addedTimer.current), []);
@@ -160,8 +162,12 @@ export default function ProductPage() {
   const inStock = stock > 0;
   const discount = discountPercent(mrp, price);
 
-  const addToCart = () => {
-    addItem(
+  // Resolves once the cart has the item (the server's cart, when signed in);
+  // a refusal — e.g. fewer left in stock — is shown under the buttons.
+  const addToCart = async () => {
+    setAdding(true);
+    setCartError("");
+    const result = await addItem(
       {
         productId: product.id,
         variantId: variant?.id,
@@ -175,18 +181,21 @@ export default function ProductPage() {
       },
       qty
     );
+    setAdding(false);
+    if (!result.ok) setCartError(result.message);
+    return result.ok;
   };
 
-  const handleAdd = () => {
-    addToCart();
+  const handleAdd = async () => {
+    if (adding || !(await addToCart())) return;
     setAdded(true);
     clearTimeout(addedTimer.current);
     addedTimer.current = setTimeout(() => setAdded(false), 2000);
   };
 
-  const handleBuyNow = () => {
-    addToCart();
-    router.push("/cart");
+  const handleBuyNow = async () => {
+    if (adding) return;
+    if (await addToCart()) router.push("/cart");
   };
 
   const selectVariant = (v) => {
@@ -269,7 +278,7 @@ export default function ProductPage() {
             <QuantityStepper value={qty} onChange={setQty} max={Math.max(1, stock)} />
             <button
               type="button"
-              disabled={!inStock}
+              disabled={!inStock || adding}
               onClick={handleAdd}
               aria-live="polite"
               className={`btn min-h-[52px] flex-1 basis-[160px] ${added ? "btn-navy" : "btn-gold"}`}
@@ -280,6 +289,8 @@ export default function ProductPage() {
                 <>
                   <Icon name="check" size={16} /> Added to cart
                 </>
+              ) : adding ? (
+                "Adding…"
               ) : (
                 "Add to cart"
               )}
@@ -293,6 +304,11 @@ export default function ProductPage() {
               Buy now
             </button>
           </div>
+          {cartError && (
+            <p role="alert" className="text-sm font-semibold text-danger">
+              {cartError}
+            </p>
+          )}
 
           <StockLine stock={stock} lowStockAt={product.lowStockAt} />
 

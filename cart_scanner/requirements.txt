@@ -1,0 +1,13 @@
+# API
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+python-multipart>=0.0.9      # photo / PDF uploads
+pydantic>=2.6.0
+
+# Reading the list — Google's Gen AI SDK (the older google-generativeai package is deprecated)
+google-genai>=2.14.0,<3
+
+# Backend calls and the daily scan limit
+httpx>=0.27.0                # backend API: login check, product matching
+redis>=5.0.0                 # the backend's Redis: scans per customer per day
+python-dotenv>=1.0.0

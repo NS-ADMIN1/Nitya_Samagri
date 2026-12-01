@@ -2,8 +2,10 @@
 
 // components/layout/Header.jsx
 //
-// The one storefront header: logo, search, account, cart, category nav and
-// the mobile menu. Rendered once from app/layout.tsx.
+// The one storefront header: logo, search (with the list scanner's camera
+// button), account, cart, category nav and the mobile menu. Rendered once
+// from app/layout.tsx — which is also where it keeps the cart in step with
+// the login (useCartSync).
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
@@ -11,7 +13,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { isLoggedIn } from "../../lib/auth";
 import { getCategories } from "../../lib/catalog";
-import { useCartStore } from "../../lib/cartStore";
+import { useCartStore, useCartSync } from "../../lib/cartStore";
 import { BRAND, usesLegacyChrome } from "../../lib/theme";
 import Icon from "../ui/Icon";
 import AnnouncementBar from "./AnnouncementBar";
@@ -44,6 +46,13 @@ function SearchForm({ className = "", onDone }) {
         placeholder="Search kapoor, agarbatti, diya batti…"
         className="min-h-[44px] min-w-0 flex-1 bg-transparent text-[15px] text-navy outline-none placeholder:text-slate"
       />
+      <Link
+        href="/scan-list"
+        title="Scan your shopping list"
+        className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded text-navy hover:bg-mist"
+      >
+        <Icon name="camera" label="Scan your shopping list" />
+      </Link>
       <button type="submit" className="btn btn-navy min-h-[38px] px-4">
         Search
       </button>
@@ -54,6 +63,7 @@ function SearchForm({ className = "", onDone }) {
 export default function Header() {
   const pathname = usePathname();
   const items = useCartStore((s) => s.items);
+  useCartSync();
 
   // Cart and login state live in localStorage, so read them only after
   // mount — reading during render would not match the server HTML.
@@ -206,6 +216,7 @@ export default function Header() {
                 ...categories.map((c) => ({ label: c.name, href: `/category/${c.slug}` })),
                 { label: "Festival Samagri", href: "/festival" },
                 { label: "All Products", href: "/shop" },
+                { label: "Scan your shopping list", href: "/scan-list" },
                 { label: loggedIn ? "My Account" : "Login", href: accountHref },
               ].map((link) => (
                 <li key={link.href} className="border-b border-mist last:border-b-0">

@@ -17,7 +17,11 @@ export const SHIPPING_FEE = 49;
 export const FREE_SHIPPING_FROM = 499;
 const DEFAULT_GST_PCT = 5;
 
-export function calcCartTotals(items) {
+export function calcCartTotals(allItems) {
+  // A signed-in cart marks lines that can't be bought right now (out of
+  // stock, no longer sold…) with a status; they are not counted or charged.
+  const items = allItems.filter((i) => !i.status || i.status === "ok");
+  const issueCount = allItems.length - items.length;
   const count = items.reduce((sum, i) => sum + i.qty, 0);
   const subtotal = items.reduce((sum, i) => sum + i.price * i.qty, 0);
   const mrpTotal = items.reduce((sum, i) => sum + (i.mrp || i.price) * i.qty, 0);
@@ -26,6 +30,7 @@ export function calcCartTotals(items) {
 
   return {
     count,
+    issueCount,
     subtotal,
     savings: Math.max(0, mrpTotal - subtotal),
     gst: Math.round(gst),

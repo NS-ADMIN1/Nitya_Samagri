@@ -3,6 +3,7 @@ import { Request, Response } from "express";
 import { asyncHandler } from "../../middlewares/async.middleware";
 import { AdminProductQuery, ProductQuery } from "./product.schema";
 import * as productService from "./product.service";
+import { matchProducts } from "./product.match";
 
 // ── Public ────────────────────────────────────────────────────────────────────
 
@@ -19,6 +20,11 @@ export const filters = asyncHandler(async (_req: Request, res: Response) => {
 // GET /api/v1/products/:slug
 export const getBySlug = asyncHandler(async (req: Request, res: Response) => {
   res.json(await productService.getProductBySlug(req.params.slug));
+});
+
+// POST /api/v1/products/match — signed-in customers (the list scanner)
+export const match = asyncHandler(async (req: Request, res: Response) => {
+  res.json({ success: true, data: await matchProducts(req.body) });
 });
 
 // ── Admin ─────────────────────────────────────────────────────────────────────

@@ -114,6 +114,40 @@ const PATHS = {
     </>
   ),
   send: <path d="M5 12h14M13 6l6 6-6 6" />,
+  // List scanner
+  image: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <circle cx="9" cy="10" r="1.600" />
+      <path d="M3 17l5-5 4 4 3-3 6 6" />
+    </>
+  ),
+  file: (
+    <>
+      <path d="M7 3h7l4 4v14H7z" />
+      <path d="M14 3v4h4M10 12h5M10 16h5" />
+    </>
+  ),
+  scan: (
+    <>
+      <path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" />
+      <path d="M8 10h8M8 14h5" />
+    </>
+  ),
+  edit: <path d="M4 20h4L19 9l-4-4L4 16z" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  alert: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.500v5.500M12 16.500v.010" />
+    </>
+  ),
+  rotate: (
+    <>
+      <path d="M20 12a8 8 0 1 1-3-6.200" />
+      <path d="M20 4v5h-5" />
+    </>
+  ),
 };
 
 // The JSDoc below gives TypeScript pages (.tsx) the right prop types.

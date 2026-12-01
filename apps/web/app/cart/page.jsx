@@ -13,6 +13,10 @@
 // The amounts shown before step 1 come from lib/pricing.js, which mirrors
 // the backend's pricing. Once the order exists, the backend's own total is
 // what is shown and charged.
+//
+// A signed-in customer's cart is the server's (lib/cartStore.ts): each line
+// carries live prices and stock, and lines that can't be bought as they are
+// (out of stock, fewer left, no longer sold) must be fixed before checkout.
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -112,8 +116,11 @@ export default function CartPage() {
   const router = useRouter();
   const items = useCartStore((s) => s.items);
   const clearCart = useCartStore((s) => s.clear);
+  const cartReady = useCartStore((s) => s.ready);
+  const notice = useCartStore((s) => s.notice);
+  const dismissNotice = useCartStore((s) => s.dismissNotice);
 
-  // The cart lives in localStorage, so wait for mount before rendering it.
+  // A guest cart lives in localStorage, so wait for mount before rendering it.
   const [mounted, setMounted] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
   useEffect(() => {
@@ -135,6 +142,8 @@ export default function CartPage() {
   const [pendingOrder, setPendingOrder] = useState(null);
 
   const totals = calcCartTotals(items);
+  const buyableItems = items.filter((i) => !i.status || i.status === "ok");
+  const hasIssues = totals.issueCount > 0;
   const orderSignature = JSON.stringify({
     items: items.map((i) => [cartItemKey(i), i.qty]),
     address: address?.id,
@@ -153,6 +162,10 @@ export default function CartPage() {
   };
 
   const startCheckout = () => {
+    if (hasIssues) {
+      setError("Some items can't be bought as they are. Change or remove the items marked in red to continue.");
+      return;
+    }
     if (!isLoggedIn()) {
       // The cart is saved in this browser, so it is still here after login.
       router.push("/login?next=/cart");
@@ -164,6 +177,12 @@ export default function CartPage() {
   const placeOrder = async () => {
     if (!isLoggedIn()) {
       router.push("/login?next=/cart");
+      return;
+    }
+    if (hasIssues) {
+      // The cart changed since checkout began (stock ran out, or on another device).
+      goTo(STEP_CART);
+      setError("Some items in your cart changed. Please check the items marked in red.");
       return;
     }
     if (!address) {
@@ -182,7 +201,7 @@ export default function CartPage() {
         const res = await apiFetch("/orders", {
           method: "POST",
           body: JSON.stringify({
-            items: items.map((i) => ({
+            items: buyableItems.map((i) => ({
               productId: i.productId,
               ...(i.variantId ? { variantId: i.variantId } : {}),
               qty: i.qty,
@@ -251,7 +270,7 @@ export default function CartPage() {
 
   if (placedOrder) return <OrderPlaced order={placedOrder} />;
 
-  if (!mounted) {
+  if (!mounted || (loggedIn && !cartReady)) {
     return <div className="site-container py-16 text-center text-sm text-slate">Loading your cart…</div>;
   }
 
@@ -302,6 +321,15 @@ export default function CartPage() {
             <p role="alert" className="rounded border border-danger bg-white p-4 text-sm font-semibold text-danger">
               {error}
             </p>
+          )}
+
+          {notice && step === STEP_CART && (
+            <div role="status" className="flex items-start justify-between gap-3 rounded border border-gold bg-offwhite p-4 text-sm">
+              <p>{notice}</p>
+              <button type="button" onClick={dismissNotice} className="shrink-0 font-semibold underline">
+                OK
+              </button>
+            </div>
           )}
 
           {step === STEP_CART && (
@@ -370,10 +398,16 @@ export default function CartPage() {
         <OrderSummary totals={totals} couponCode={couponCode} onCouponChange={setCouponCode} busy={placing}>
           {step === STEP_CART && (
             <>
-              <button type="button" onClick={startCheckout} className="btn btn-gold min-h-[54px] w-full">
+              <button type="button" onClick={startCheckout} disabled={hasIssues} className="btn btn-gold min-h-[54px] w-full">
                 {loggedIn ? "Proceed to checkout" : "Log in to checkout"}
               </button>
-              {!loggedIn && <p className="text-[13px] text-slate">Your cart is saved on this device while you log in.</p>}
+              {hasIssues && (
+                <p className="text-[13px] font-semibold text-danger">
+                  {totals.issueCount} item{totals.issueCount === 1 ? "" : "s"} can't be bought as {totals.issueCount === 1 ? "it is" : "they are"}.
+                  Change or remove {totals.issueCount === 1 ? "it" : "them"} to continue.
+                </p>
+              )}
+              {!loggedIn && <p className="text-[13px] text-slate">Your cart is saved on this device and moves to your account when you log in.</p>}
             </>
           )}
 

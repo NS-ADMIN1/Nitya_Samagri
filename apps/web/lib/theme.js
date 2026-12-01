@@ -43,8 +43,9 @@ export function usesLegacyChrome(pathname) {
 }
 
 // Pages with their own fixed bar at the bottom of the screen on phones
-// (the product page's buy bar) — the mobile bottom nav hides on these.
-export const HIDE_BOTTOM_NAV_PREFIXES = ["/product"];
+// (the product page's buy bar, the list scanner's step buttons) — the
+// mobile bottom nav hides on these.
+export const HIDE_BOTTOM_NAV_PREFIXES = ["/product", "/scan-list"];
 
 export function hidesBottomNav(pathname) {
   if (!pathname) return false;

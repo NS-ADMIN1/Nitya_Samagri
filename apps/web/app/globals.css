@@ -160,3 +160,11 @@
   60%  { transform: scale(1.1); }
   100% { transform: scale(1); opacity: 1; }
 }
+/* ── List scanner: the line that sweeps over the photo while it is read ── */
+.scan-line {
+  animation: scanSweep 2.2s ease-in-out infinite alternate;
+}
+@keyframes scanSweep {
+  from { top: 4%; }
+  to   { top: 94%; }
+}

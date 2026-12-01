@@ -1,0 +1,41 @@
+{
+  "readable": true,
+  "lines": [
+    {
+      "written": "घी १ किलो",
+      "name": "Ghee",
+      "alternatives": [
+        "घी",
+        "Desi Ghee"
+      ],
+      "quantity": null,
+      "size": "१ किलो",
+      "language": "hi",
+      "confidence": "high"
+    },
+    {
+      "written": "कपूर",
+      "name": "Kapoor",
+      "alternatives": [
+        "कपूर",
+        "Camphor"
+      ],
+      "quantity": null,
+      "size": null,
+      "language": "hi",
+      "confidence": "high"
+    },
+    {
+      "written": "सरसों का तेल",
+      "name": "Mustard Oil",
+      "alternatives": [
+        "सरसों तेल",
+        "Sarso Tel"
+      ],
+      "quantity": null,
+      "size": null,
+      "language": "hi",
+      "confidence": "high"
+    }
+  ]
+}

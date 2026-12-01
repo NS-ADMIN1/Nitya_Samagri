@@ -30,7 +30,7 @@ on:
         description: "Service — only for logs and restart"
         type: choice
         default: api
-        options: [api, web, admin, nginx, redis, mongodb]
+        options: [api, web, admin, nginx, redis, mongodb, list_scanner]
       lines:
         description: "Log lines to show — only for logs (1 to 1000)"
         default: "100"
@@ -154,6 +154,7 @@ jobs:
             must_run "Nginx"    "nityasamagri_nginx"
             must_run "Redis"    "nityasamagri_redis"
             must_run "MongoDB"  "nityasamagri_mongodb"
+            info     "List scanner" "$(state nityasamagri_list_scanner)"
 
             section "STANDBY COLOUR ($IDLE) — not serving visitors"
             for svc in api web admin; do
