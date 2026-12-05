@@ -285,7 +285,7 @@ export const useCartStore = create<CartState>()(
       // Before version 1 the saved cart was `{ items }`.
       migrate: (saved, version) => {
         const old = (saved || {}) as { items?: CartItem[]; guestItems?: CartItem[] };
-        return { guestItems: version < 1 ? old.items || [] : old.guestItems || [] } as Partial<CartState>;
+        return { guestItems: version < 1 ? old.items || [] : old.guestItems || [] };
       },
       merge: (saved, current) => {
         const guestItems = ((saved as Partial<CartState>)?.guestItems || []) as CartItem[];
