@@ -7,6 +7,8 @@
 //             (POST /auth/pandit/email-code/send, then /auth/pandit/email-code/verify).
 // Only accounts the Super Admin has created and approved (role "pandit") get
 // in; the backend refuses everyone else and never creates an account here.
+// New Pandits apply on /register (lib/register.ts); until the team approves
+// the application, sign-in answers "under review" (SignInError.code).
 // Email sign-in works for the Pandit's verified email only.
 
 import { apiUrl } from "./apiBase";
@@ -67,6 +69,25 @@ export function toIndianPhone(input: string): string | null {
 
 type LoginBody = { data: { accessToken: string; refreshToken: string; user?: PanditUser } };
 
+/**
+ * A refused sign-in. `code` says why when the server knows, e.g.
+ * "application_pending" / "application_declined" (sent the registration form
+ * but not approved) or "not_registered"; `details` has the application date
+ * and the team's reason.
+ */
+export class SignInError extends Error {
+  status: number;
+  code?: string;
+  details?: { appliedAt?: string; reason?: string };
+
+  constructor(message: string, status: number, code?: string, details?: SignInError["details"]) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
 async function post<T>(path: string, payload: unknown, fallback: string): Promise<T> {
   let res: Response;
   try {
@@ -79,7 +100,14 @@ async function post<T>(path: string, payload: unknown, fallback: string): Promis
     throw new Error("Can't reach the server. Check your internet connection and try again.");
   }
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body?.errors?.[0]?.message || body?.message || fallback);
+  if (!res.ok) {
+    throw new SignInError(
+      body?.errors?.[0]?.message || body?.message || fallback,
+      res.status,
+      typeof body?.code === "string" ? body.code : undefined,
+      body?.details && typeof body.details === "object" ? body.details : undefined
+    );
+  }
   return body as T;
 }
 

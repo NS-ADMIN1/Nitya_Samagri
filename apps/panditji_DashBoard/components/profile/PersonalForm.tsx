@@ -8,6 +8,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Button from "../ui/Button";
+import ChipPicker from "../ui/ChipPicker";
 import { Field, Input, Select, Textarea } from "../ui/Field";
 import Icon from "../ui/Icon";
 import Notice from "../ui/Notice";
@@ -51,30 +52,6 @@ function validate(f: FormState): Partial<Record<keyof FormState, string>> {
   if (f.pin && !PIN_PATTERN.test(f.pin)) e.pin = "PIN code is 6 digits.";
   if (f.experienceYears && Number(f.experienceYears) > 80) e.experienceYears = "Check the number of years.";
   return e;
-}
-
-function ChipPicker({ label, options, value, onChange }: { label: string; options: string[]; value: string[]; onChange: (v: string[]) => void }) {
-  return (
-    <fieldset className="flex flex-col gap-2">
-      <legend className="mb-2 text-[13px] font-semibold">{label}</legend>
-      <div className="flex flex-wrap gap-2">
-        {options.map((opt) => {
-          const on = value.includes(opt);
-          return (
-            <button
-              key={opt}
-              type="button"
-              aria-pressed={on}
-              onClick={() => onChange(on ? value.filter((v) => v !== opt) : [...value, opt])}
-              className={`h-9 rounded-full border px-3.5 text-[13px] font-medium ${on ? "border-navy bg-navy text-white" : "border-field bg-white text-navy hover:border-navy"}`}
-            >
-              {opt}
-            </button>
-          );
-        })}
-      </div>
-    </fieldset>
-  );
 }
 
 export default function PersonalForm({ profile }: { profile: Profile }) {
@@ -171,8 +148,8 @@ export default function PersonalForm({ profile }: { profile: Profile }) {
         </Field>
       </div>
 
-      <ChipPicker label="Languages you perform pooja in" options={LANGUAGE_OPTIONS} value={form.languages} onChange={(languages) => set({ languages })} />
-      <ChipPicker label="Specialisation" options={SPECIALIZATION_OPTIONS} value={form.specializations} onChange={(specializations) => set({ specializations })} />
+      <ChipPicker id="pf-languages" label="Languages you perform pooja in" options={LANGUAGE_OPTIONS} value={form.languages} onChange={(languages) => set({ languages })} />
+      <ChipPicker id="pf-specializations" label="Specialisation" options={SPECIALIZATION_OPTIONS} value={form.specializations} onChange={(specializations) => set({ specializations })} />
 
       {serverError && <Notice tone="error">{serverError}</Notice>}
 

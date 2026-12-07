@@ -7,18 +7,23 @@
 //   • Email  — registered email → 6-digit code by email → signed in.
 // English or Hindi wording (lib/i18n.ts); the choice is remembered on this
 // device. The code is checked as soon as the sixth digit is typed.
+// A number that sent the registration form but isn't approved yet gets the
+// "under review" / "not approved" screen (components/register/ApplicationStatus)
+// instead of an error; new Pandits are sent to /register.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ConfirmationResult } from "firebase/auth";
 import Button from "../ui/Button";
 import { Field, Input } from "../ui/Field";
 import Icon from "../ui/Icon";
 import Notice from "../ui/Notice";
+import ApplicationStatus from "../register/ApplicationStatus";
 import { LOGIN_TEXT, getSavedLang, saveLang, type Lang } from "../../lib/i18n";
-import { isEmail, sendPanditEmailCode, toIndianPhone, verifyPanditEmailCode, verifyPanditPhoneOtp } from "../../lib/panditAuth";
+import { SignInError, isEmail, sendPanditEmailCode, toIndianPhone, verifyPanditEmailCode, verifyPanditPhoneOtp } from "../../lib/panditAuth";
 import { isFirebaseConfigured, sendFirebaseOtp, signOutFirebase } from "../../lib/firebase";
-import { SUPPORT } from "../../lib/theme";
+import { REGISTER_TEXT } from "../../lib/registerText";
 
 type Method = "phone" | "email";
 type Step = "enter" | "code";
@@ -38,6 +43,8 @@ export default function OtpLoginForm() {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
+  // Sent the registration form, not approved yet (or declined).
+  const [application, setApplication] = useState<{ state: "pending" | "declined"; appliedAt?: string; reason?: string } | null>(null);
 
   // Firebase's handle between sending the SMS and checking the code.
   const confirmationRef = useRef<ConfirmationResult | null>(null);
@@ -147,6 +154,16 @@ export default function OtpLoginForm() {
       }
       router.replace("/dashboard");
     } catch (err) {
+      if (err instanceof SignInError && (err.code === "application_pending" || err.code === "application_declined")) {
+        setApplication({
+          state: err.code === "application_pending" ? "pending" : "declined",
+          appliedAt: err.details?.appliedAt,
+          reason: err.details?.reason,
+        });
+        setCode("");
+        setLoading(false);
+        return;
+      }
       setError(err instanceof Error ? err.message : "We couldn't sign you in. Please try again.");
       setCode("");
       setLoading(false);
@@ -166,6 +183,26 @@ export default function OtpLoginForm() {
     e.preventDefault();
     if (step === "enter") void sendCode();
     else void checkCode(code);
+  }
+
+  if (application) {
+    return (
+      <div className="flex w-full max-w-[440px] flex-col">
+        <ApplicationStatus
+          t={REGISTER_TEXT[lang]}
+          lang={lang}
+          state={application.state}
+          appliedAt={application.appliedAt}
+          reason={application.reason}
+          showSignIn={false}
+          backLabel={t.changeNumber}
+          onBack={() => {
+            setApplication(null);
+            backToEnter();
+          }}
+        />
+      </div>
+    );
   }
 
   const target = method === "phone" ? `+91 ${phone.slice(0, 5)} ${phone.slice(5)}` : email.trim().toLowerCase();
@@ -298,9 +335,9 @@ export default function OtpLoginForm() {
 
       <div className="h-px bg-[#EEEFF2]" />
       <div className="flex flex-col gap-2.5 text-[13.5px]" lang={lang}>
-        <a href={`mailto:${SUPPORT.email}?subject=${encodeURIComponent("Pandit partner application")}`} className="font-semibold">
+        <Link href="/register" className="font-semibold underline">
           {t.apply}
-        </a>
+        </Link>
         <span className="flex items-start gap-2 text-slate">
           <Icon name="shield" size={18} />
           {t.safety}

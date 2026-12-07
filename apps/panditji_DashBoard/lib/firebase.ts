@@ -13,11 +13,13 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
 import {
   getAuth,
+  onAuthStateChanged,
   RecaptchaVerifier,
   signInWithPhoneNumber,
   signOut,
   type Auth,
   type ConfirmationResult,
+  type User,
 } from "firebase/auth";
 
 const firebaseConfig = {
@@ -40,14 +42,20 @@ function getFirebaseAuth(): Auth {
   return getAuth(getFirebaseApp());
 }
 
-type RecaptchaWindow = typeof window & { __nsPanditRecaptcha?: RecaptchaVerifier };
+type RecaptchaWindow = typeof window & { __nsPanditRecaptcha?: RecaptchaVerifier; __nsPanditRecaptchaEl?: HTMLElement | null };
 
 // Invisible reCAPTCHA, required by Firebase phone auth. `containerId` must be
-// the id of a div already on the page (the login page renders one).
+// the id of a div already on the page (the login and register pages each
+// render one). Made again whenever that div is not the one it was made in
+// (moving between /login and /register, or the form was swapped out and
+// back), since a reCAPTCHA in a div that left the page no longer works.
 function getRecaptchaVerifier(containerId: string): RecaptchaVerifier {
   const w = window as RecaptchaWindow;
+  const container = document.getElementById(containerId);
+  if (w.__nsPanditRecaptcha && (w.__nsPanditRecaptchaEl !== container || !container?.isConnected)) resetRecaptcha();
   if (!w.__nsPanditRecaptcha) {
     w.__nsPanditRecaptcha = new RecaptchaVerifier(getFirebaseAuth(), containerId, { size: "invisible" });
+    w.__nsPanditRecaptchaEl = container;
   }
   return w.__nsPanditRecaptcha;
 }
@@ -61,6 +69,7 @@ function resetRecaptcha(): void {
     // already gone
   }
   w.__nsPanditRecaptcha = undefined;
+  w.__nsPanditRecaptchaEl = undefined;
 }
 
 /** Sends the OTP SMS. Its .confirm(code) gives the ID token for the backend. */
@@ -70,6 +79,38 @@ export async function sendFirebaseOtp(phoneE164: string, containerId: string): P
   } catch (err) {
     resetRecaptcha();
     throw err;
+  }
+}
+
+/**
+ * The person signed in to Firebase in this browser, once Firebase has loaded
+ * it (null when nobody is, or Firebase isn't set up). The registration form
+ * stays signed in to Firebase from step 1 until the form is sent, so the
+ * verified number survives a page reload.
+ */
+export function currentFirebaseUser(): Promise<User | null> {
+  if (!isFirebaseConfigured) return Promise.resolve(null);
+  const auth = getFirebaseAuth();
+  return new Promise((resolve) => {
+    let stop: (() => void) | undefined;
+    stop = onAuthStateChanged(auth, (user) => {
+      stop?.();
+      resolve(user);
+    });
+  });
+}
+
+/**
+ * A fresh ID token for the number verified in this browser (Firebase renews
+ * it when it is close to expiring), or null when nobody is signed in.
+ */
+export async function freshIdToken(): Promise<string | null> {
+  const user = await currentFirebaseUser();
+  if (!user) return null;
+  try {
+    return await user.getIdToken();
+  } catch {
+    return null;
   }
 }
 

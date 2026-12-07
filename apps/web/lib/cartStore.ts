@@ -33,13 +33,12 @@ export type CartItem = {
   image?: string; // product photo URL, when the product has one
   category?: string;
   gstPct?: number;
-  // Set on lines of the signed-in (server) cart only:
   lineId?: string;
   brand?: string;
   slug?: string;
   status?: api.LineStatus;
-  message?: string; // why the line can't be bought as it is
-  available?: number; // the most that can be bought right now
+  message?: string;
+  available?: number;
   stock?: number;
   priceChanged?: api.PriceChange;
 };
@@ -125,11 +124,9 @@ export const useCartStore = create<CartState>()(
       const showServer = (cart: api.ServerCart) =>
         set({ source: "server", items: fromServer(cart), summary: cart.summary, ready: true });
 
-      /** The login went away (expired or logged out elsewhere): fall back to this browser's cart. */
       const showBrowser = () =>
         set((s) => ({ source: "browser", items: s.guestItems, summary: null, syncedFor: null, ready: true }));
 
-      /** The server cart, when signed in and loaded; otherwise null. */
       const onServer = () => (get().source === "server" && isLoggedIn() ? true : false);
 
       const failed = async (res: { status: number; message: string }): Promise<CartChange> => {
@@ -251,7 +248,6 @@ export const useCartStore = create<CartState>()(
             lastSyncedAt = Date.now();
 
             if (res.ok) {
-              // Only a merge answers with notAdded; a plain load has none.
               const notAdded = (res.data as { notAdded?: number }).notAdded ?? 0;
               set({
                 guestItems: [],
@@ -295,12 +291,6 @@ export const useCartStore = create<CartState>()(
   )
 );
 
-/**
- * Keeps the cart in step with the login: loads (or moves in) the server
- * cart after login, falls back to the browser cart after logout, and
- * refreshes when the tab comes back into view (the cart may have changed on
- * another device). Used once, in the header.
- */
 export function useCartSync() {
   const pathname = usePathname();
 

@@ -67,6 +67,7 @@ app/
 ├── layout.tsx            Fonts, metadata (never indexed), theme colour
 ├── globals.css           Tailwind + base styles, loading shimmer
 ├── login/                OTP sign-in (mobile or email, English / हिन्दी)
+├── register/             New Pandit registration: 4 steps + "Application received" (no sign-in needed)
 ├── dashboard/            Greeting, 8 numbers, earnings chart, activity, next payout, QR card
 ├── qr-code/              QR card preview + styles, link, PNG/PDF downloads, WhatsApp, performance
 ├── commissions/          Rate (read-only), calculator, stages, commission history
@@ -78,10 +79,13 @@ app/
 └── notifications/        Notification centre + WhatsApp / email choices
 
 components/
-├── layout/               PanditShell (frame for every page), Sidebar, Topbar, MobileNav, RequireAuth
-├── ui/                   Avatar, Button, Card, DataTable, DateRangeSelect, Drawer, EmptyState, Field,
-│                         FilterChips, Icon, Modal, Notice, Pager, SearchInput, Skeleton, StatCard,
+├── layout/               PanditShell (frame for every page), Sidebar, Topbar, MobileNav, RequireAuth,
+│                         BrandMandala (sign-in and registration panel)
+├── ui/                   Avatar, Button, Card, ChipPicker, DataTable, DateRangeSelect, Drawer, EmptyState,
+│                         Field, FilterChips, Icon, Modal, Notice, Pager, SearchInput, Skeleton, StatCard,
 │                         StatusBadge, Tabs, Toast
+├── register/             RegisterLayout, StepList, VerifyMobileStep, AboutYouStep, PhotoPicker,
+│                         WhereYouServeStep, ReviewStep, ApplicationSent, ApplicationStatus
 ├── login/  dashboard/  qr/  commissions/  earnings/  referrals/  orders/  profile/  notifications/
 
 lib/
@@ -92,6 +96,8 @@ lib/
 ├── theme.ts, format.ts   Brand values and support contacts; ₹ (Indian grouping), dates, counts
 ├── status.ts             Wording + colour for commission, order, payout, referral, verification status
 ├── types.ts, i18n.ts     Shared data shapes; English / Hindi sign-in text
+├── register.ts           Registration form: answers, checks, draft kept in the tab, the two backend calls
+├── registerText.ts       English / Hindi registration text
 └── dashboard.ts, commissions.ts, earnings.ts, referrals.ts, orders.ts, profile.ts,
     notifications.ts, qr.ts   One file per area: its data shapes and backend calls
 
@@ -134,11 +140,41 @@ OTP only, no passwords — the same model as the storefront and the admin panel:
 
 Only accounts the Super Admin has created and approved (role `pandit`) may
 sign in, and email sign-in works for the Pandit's verified email only.
-These routes never create an account. The session (access +
+These routes never create an account. A number that sent the registration
+form but isn't approved yet is refused with `code: "application_pending"`
+(or `"application_declined"` with the team's reason), and the sign-in card
+shows that screen instead of an error. The session (access +
 refresh token) is kept in `localStorage` under `nitya_pandit_session`;
 `lib/api.ts` renews it with `POST /auth/refresh` and `PanditShell` signs the
 Pandit out if the server refuses it. Logout calls `POST /auth/logout` and
 clears every cached screen.
+
+## Registration (`/register`)
+
+New Pandits apply here; nobody can sign in until the team approves them.
+Approved UI/UX design: https://claude.ai/artifact/H3FsWChmSf7vBG2bsx3nVh
+
+1. **Verify mobile** — Firebase SMS OTP, then `POST /pandit-applications/check`
+   with the ID token. A new number goes on; an existing partner, an
+   application under review or declined, or a number with a customer/staff
+   account gets its own screen (`components/register/ApplicationStatus.tsx`).
+   The browser stays signed in to Firebase until the form is sent.
+2. **About you** — photo (optional, JPG/PNG/WebP ≤ 5 MB), name, email
+   (optional), years of experience, languages and poojas (the My Profile
+   lists in `lib/profile.ts` + "Other"), a few words (optional, ≤ 300).
+3. **Where you serve** — city, state, PIN code, address (optional).
+4. **Review & submit** — Edit links per part, two tick boxes, then
+   `POST /pandit-applications` (multipart: `data` = answers as JSON with a
+   fresh ID token, optional `photo`).
+
+Answers are kept in this browser tab (`sessionStorage`, never the photo or
+the token), so a reload continues where the Pandit left off. English or
+Hindi, the same saved choice as the sign-in page. Bank, UPI and PAN are not
+asked for — they are added in My Profile after approval.
+
+The team approves or declines in the admin panel API
+(`/api/v1/admin/pandits/applications`, see `backend/Readme.md`). Approving
+creates the Pandit with a Pandit ID and rate, exactly like "Add Pandit".
 
 ## Backend routes
 
@@ -189,8 +225,9 @@ which the backend works out in Indian time.
 ## Known gaps
 
 1. **Super Admin pages in `apps/admin` not built:** adding and approving
-   Pandits, rates, bank/UPI checks, payouts, announcements. The API they need
-   is ready at `/api/v1/admin/pandits` (`backend/src/modules/pandit-admin`).
+   Pandits, registration applications, rates, bank/UPI checks, payouts,
+   announcements. The API they need is ready at `/api/v1/admin/pandits`
+   (`backend/src/modules/pandit-admin`), including `/applications`.
 2. **Deploy — one-off steps left.** Live address: **https://panditji.nityasamagri.in**
    (not `panditji.adminns.in`). Already in the repo: the workflow
    `.github/workflows/panditji.yml` (image `nsadmin1/panditji`, one container
@@ -221,9 +258,16 @@ which the backend works out in Indian time.
    the backend has no WhatsApp connection.
 5. **Changing the mobile number** goes through support (email link), because
    it is the sign-in number and needs a backend OTP step first.
-6. **Hindi** is on the sign-in screen only; the rest of the portal is English.
+6. **Hindi** is on the sign-in and registration screens only; the rest of the portal is English.
 7. **No tests** and no test runner, same as `apps/admin`.
 8. **CSP allows `'unsafe-inline'` and `'unsafe-eval'`** in `script-src`,
    the same as `apps/admin` (needed by Firebase's reCAPTCHA as set up there).
 9. **No shared package** — the fetch wrapper, theme values and formatting
    helpers are copies of the `apps/admin` ones.
+10. **Registration: no terms / privacy pages yet.** The "I agree" box names the
+    Pandit Partner terms and the privacy policy without links; put their
+    addresses in `TERMS_URL` / `PRIVACY_URL` (`lib/register.ts`) once published.
+11. **Registration: nobody is told about a new application.** The team sees it
+    in the API list; there is no email or alert for it yet, and no message to
+    the applicant when it is approved or declined (they find out by signing in
+    or from the team's call).
