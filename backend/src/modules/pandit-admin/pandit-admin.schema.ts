@@ -113,7 +113,21 @@ export const AnnouncementSchema = z.object({
     .optional(),
 });
 
+// ── Registration applications (from panditji.nityasamagri.in/register) ──
+
+export const ApplicationIdParamSchema = z.object({ applicationId: objectId() });
+
+export const ApplicationListQuerySchema = z.object({
+  status: z.enum(["pending", "approved", "declined"]).optional(),
+  q: search,
+  ...pageQuery(100, 20),
+});
+
+/** Approve: the commission rate is optional — the programme's default rate is used without it. */
+export const ApplicationApproveSchema = z.object({ rate: rate.optional() });
+
 export type PanditListQuery = z.infer<typeof PanditListQuerySchema>;
+export type ApplicationListQuery = z.infer<typeof ApplicationListQuerySchema>;
 export type PanditCreateInput = z.infer<typeof PanditCreateSchema>;
 export type PanditUpdateInput = z.infer<typeof PanditUpdateSchema>;
 export type PanditStatusInput = z.infer<typeof PanditStatusSchema>;

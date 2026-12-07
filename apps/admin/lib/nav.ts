@@ -20,6 +20,8 @@ export type Permission =
   | "users.view"
   | "users.manage"
   | "pandits.manage"
+  | "partners.manage"
+  | "payouts.manage"
   | "reports.view"
   | "team.manage"
   | "settings.manage";
@@ -80,6 +82,12 @@ export const NAV: NavGroup[] = [
     items: [
       { id: "customers", label: "Customers", href: "/customers", icon: "customers", permission: "users.view" },
       { id: "reports", label: "Reports", href: "/reports", icon: "reports", permission: "reports.view" },
+    ],
+  },
+  {
+    label: "Pandit partners",
+    items: [
+      { id: "pandit-applications", label: "Applications", href: "/pandit-applications", icon: "partner", permission: "partners.manage" },
     ],
   },
   {

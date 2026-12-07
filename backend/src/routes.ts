@@ -26,6 +26,7 @@ import systemHealthRoutes from "./modules/health/health.routes";
 import panditRoutes       from "./modules/pandit/pandit.routes";
 import referralRoutes     from "./modules/pandit/referral.routes";
 import panditAdminRoutes  from "./modules/pandit-admin/pandit-admin.routes";
+import panditRegistrationRoutes from "./modules/pandit-registration/pandit-registration.routes";
 
 const router = Router();
 
@@ -48,6 +49,7 @@ router.use("/media",        mediaRoutes);
 router.use("/system",       systemHealthRoutes);
 router.use("/pandit",       panditRoutes);   // the Pandit Dashboard (signed-in Pandits only)
 router.use("/referrals",    referralRoutes); // public: the storefront's /r/<code> page
+router.use("/pandit-applications", panditRegistrationRoutes); // public: the Pandit registration form
 router.use("/admin/pandits", panditAdminRoutes); // Super Admin: Pandit partners, checks and payouts
 router.use("/integrations/shipping", shippingRoutes);
 router.use("/integrations/payment",  paymentInfoRoutes);

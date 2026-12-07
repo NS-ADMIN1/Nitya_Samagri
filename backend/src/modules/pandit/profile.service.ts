@@ -265,6 +265,17 @@ async function requestEmailChange(user: IUser, profile: IPanditProfile, email: s
   profile.pendingEmailSentAt = new Date();
 }
 
+/**
+ * Sends the "confirm your email" link to a Pandit's address and saves it as
+ * waiting. Used when the team approves a registration: the email was typed by
+ * the applicant, so it only becomes the sign-in email once its owner opens the link.
+ */
+export async function startEmailConfirmation(userId: string, email: string): Promise<void> {
+  const { user, profile } = await loadPandit(userId);
+  await requestEmailChange(user, profile, email.trim().toLowerCase());
+  await profile.save();
+}
+
 export type EmailConfirmResult = "verified" | "expired" | "taken";
 
 /** GET /pandit/email/confirm?token= — the link in the email. No sign-in needed: the link is the proof. */
@@ -318,14 +329,16 @@ function photoType(buf: Buffer): keyof typeof PHOTO_TYPES | null {
   return null;
 }
 
-/** POST /pandit/profile/photo — the new photo waits for the team's check. */
-export async function uploadPhoto(userId: string, file?: { buffer: Buffer; size: number }) {
+/**
+ * Checks a Pandit photo and puts it on S3; returns its public address.
+ * Used by the profile photo below and by the registration form
+ * (modules/pandit-registration), so both accept exactly the same files.
+ */
+export async function storePanditPhoto(file?: { buffer: Buffer; size: number }): Promise<string> {
   if (!file?.buffer?.length) throw new AppError("Please choose a photo.", 400);
   if (file.size > MAX_PHOTO_BYTES) throw new AppError("Please choose a photo smaller than 5 MB.", 400);
   const ext = photoType(file.buffer);
   if (!ext) throw new AppError("Please choose a JPG, PNG or WebP photo.", 400);
-
-  const { profile } = await loadPandit(userId);
 
   const now = new Date();
   const key = `pandits/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}/${crypto.randomBytes(16).toString("hex")}.${ext}`;
@@ -344,8 +357,15 @@ export async function uploadPhoto(userId: string, file?: { buffer: Buffer; size:
     if (res) logger.error(`Pandit photo upload to S3 failed: HTTP ${res.status}`);
     throw new AppError("The photo could not be uploaded. Please try again.", 502);
   }
+  return publicFileUrl(key);
+}
 
-  profile.pendingPhotoUrl = publicFileUrl(key);
+/** POST /pandit/profile/photo — the new photo waits for the team's check. */
+export async function uploadPhoto(userId: string, file?: { buffer: Buffer; size: number }) {
+  const { profile } = await loadPandit(userId);
+  const url = await storePanditPhoto(file);
+
+  profile.pendingPhotoUrl = url;
   profile.photoStatus = "pending";
   profile.photoReason = undefined;
   await profile.save();

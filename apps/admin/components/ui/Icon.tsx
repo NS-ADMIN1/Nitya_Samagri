@@ -160,6 +160,20 @@ const PATHS = {
     </>
   ),
   send: <path d="M5 12h14M13 6l6 6-6 6" />,
+  mail: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M3 7l9 6 9-6" />
+    </>
+  ),
+  // Pandit partners → Applications (a person with a tick)
+  partner: (
+    <>
+      <circle cx="9" cy="8" r="4" />
+      <path d="M2 21c1-4 4-6 7-6 2 0 3.6.6 4.8 1.7" />
+      <path d="M15.5 18.5l2 2 4-4.5" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

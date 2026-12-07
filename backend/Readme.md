@@ -203,6 +203,38 @@ The bucket needs two things set once in the AWS console:
 
 The IAM user behind `AWS_ACCESS_KEY_ID` only needs `s3:PutObject` on this bucket.
 
+### Pandit registration (`/pandit-applications`)
+
+New Pandits apply from the Pandit Dashboard (`panditji.nityasamagri.in/register`).
+An application is **not** an account: nobody can sign in with it until the
+team approves it. Public routes, no sign-in — the Firebase phone-OTP token sent
+with each call proves the mobile number (Indian numbers only).
+
+| Endpoint | For |
+|---|---|
+| `POST /pandit-applications/check` | `{ idToken }` → `{ phone, status, appliedAt?, reason? }`, status `new` / `partner` / `pending` / `declined` / `other_account` |
+| `POST /pandit-applications` | The form: multipart with `data` (answers as JSON, incl. `idToken`) and optional `photo` (JPG/PNG/WebP ≤ 5 MB); a plain JSON body works too |
+| `GET /admin/pandits/applications` | Team list: `?status=pending\|approved\|declined&q=&page=&limit=` (`partners.manage`) |
+| `GET /admin/pandits/applications/:applicationId` | One application |
+| `POST /admin/pandits/applications/:applicationId/approve` | `{ rate? }` — creates the Pandit with `createPandit()` (Pandit ID, rate, QR, welcome notice) |
+| `POST /admin/pandits/applications/:applicationId/decline` | `{ reason }` — the applicant sees the reason when they try to sign in |
+
+- Model `PanditApplication` (`database/models/PanditApplication.ts`), one per
+  mobile number: `pending` → `approved` (linked to the new Pandit) or `declined`.
+- The number is checked again on submit, and must not already be a partner,
+  have an application, or belong to a customer/staff account (the same rule
+  as "Add Pandit").
+- On approval the applicant's photo waits for the usual photo check, and an
+  email they typed gets the "confirm your email" link — it is only used once
+  opened. Anything that fails after the account is made comes back as
+  `warnings`, not an error.
+- `POST /auth/pandit/otp/verify` for a number with an application answers
+  403 with `code: "application_pending"` or `"application_declined"`
+  (+ `details.appliedAt`, `details.reason`), so the Dashboard shows the right screen.
+- Errors may carry `code` and `details` (`utils/AppError.ts`); the error
+  middleware sends them as they are.
+- Limits per connection: 30 checks / 15 min, 5 applications / hour.
+
 ### Invoices
 
 - An invoice needs the store's GSTIN and address, set once in Settings.
@@ -226,3 +258,8 @@ The IAM user behind `AWS_ACCESS_KEY_ID` only needs `s3:PutObject` on this bucket
    orders or payments against a database.
 5. Customers get emails and live updates only; no SMS is sent (Twilio was
    removed). A customer without an email on file gets no order emails.
+6. Pandit registration: the team is not emailed when an application arrives,
+   and the applicant gets no message when it is approved or declined (they
+   learn it when signing in, or from the team's call). The admin panel page
+   for applications is not built yet — the API above is ready.
+7. Photos sent with a declined (or abandoned) application stay in the S3 bucket.

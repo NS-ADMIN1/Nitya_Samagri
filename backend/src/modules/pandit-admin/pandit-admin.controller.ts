@@ -2,8 +2,9 @@
 import { Request } from "express";
 import { asyncHandler } from "../../middlewares/async.middleware";
 import type { ProgramRules } from "../pandit/program.service";
-import type { PanditListQuery, PayoutAdminListQuery } from "./pandit-admin.schema";
+import type { ApplicationListQuery, PanditListQuery, PayoutAdminListQuery } from "./pandit-admin.schema";
 import * as admin from "./pandit-admin.service";
+import * as applications from "./applications.service";
 
 const actor = (req: Request) => req.user!.userId;
 /** The query after validate(…, "query") has checked it and filled in defaults. */
@@ -101,4 +102,27 @@ export const updateProgram = asyncHandler(async (req, res) => {
 
 export const announce = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: await admin.announce(req.body, actor(req)) });
+});
+
+// ── Registration applications ─────────────────────────────────────────
+
+export const listApplications = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await applications.listApplications(checked<ApplicationListQuery>(req)) });
+});
+
+export const getApplication = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await applications.getApplication(req.params.applicationId) });
+});
+
+export const approveApplication = asyncHandler(async (req, res) => {
+  const data = await applications.approveApplication(req.params.applicationId, req.body.rate, actor(req));
+  res.json({ success: true, message: `Approved. Pandit ID ${data.pandit.panditCode} is ready.`, data });
+});
+
+export const declineApplication = asyncHandler(async (req, res) => {
+  res.json({
+    success: true,
+    message: "Application declined.",
+    data: await applications.declineApplication(req.params.applicationId, req.body.reason, actor(req)),
+  });
 });

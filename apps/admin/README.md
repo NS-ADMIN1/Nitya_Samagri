@@ -68,6 +68,7 @@ app/
 ├── coupons/                 # Coupon list + create/edit form
 ├── store/                   # Storefront content (announcements, festivals, …)
 ├── customers/               # Customer list (read-only)
+├── pandit-applications/     # Pandit partners → Applications: review, approve (creates the Pandit) or decline
 ├── reports/                 # Sales, products and payments from real order data
 └── team/                    # Staff accounts, roles and permissions (super admin)
 
@@ -75,7 +76,7 @@ components/
 ├── layout/                  # AdminShell (frame for every page), Sidebar, Topbar, RequireAuth
 ├── ui/                      # Button, Card, DataTable, Field, Icon, Notice, Pager, SearchInput,
 │                            # StatusPill, Tabs, Toggle, Avatar
-└── dashboard/ orders/ products/ inventory/ coupons/ store/ team/ reports/
+└── dashboard/ orders/ products/ inventory/ coupons/ store/ team/ reports/ pandit-applications/
 
 lib/
 ├── api.ts                   # Fetch wrapper — attaches bearer token, auto-refreshes on 401
@@ -138,6 +139,7 @@ All paths are under `/api/v1`.
 | `/coupons` | `GET/POST /coupons`, `PATCH/DELETE /coupons/:id` |
 | `/store` | `GET/POST/PATCH/DELETE /cms/{announcements,festivals,sections,banners,blogs,seo-pages}`, `GET /products` (festival product picker) |
 | `/customers` | `GET /auth/admin/users` |
+| `/pandit-applications` | `GET /admin/pandits/applications`, `GET /admin/pandits/applications/:id`, `POST /admin/pandits/applications/:id/approve`, `POST /admin/pandits/applications/:id/decline`, `GET /admin/pandits/program` (default rate) |
 | `/reports` | `GET /orders/admin/stats` |
 | `/team` | `GET /team/permissions`, `GET/POST /team/members`, `PATCH /team/members/:id`, `GET/POST /team/roles`, `PATCH/DELETE /team/roles/:id` |
 
@@ -169,3 +171,29 @@ All paths are under `/api/v1`.
 9. **CSP allows `'unsafe-inline'` and `'unsafe-eval'` in `script-src`**
    (`next.config.ts`) — worth tightening if this panel is ever
    internet-facing beyond staff.
+
+## Pandit applications (`/pandit-applications`)
+
+Pandits register at `panditji.nityasamagri.in/register`; their applications
+land here under **Pandit partners → Applications**, with the number waiting
+shown in the menu (checked every minute).
+
+- **Waiting / Approved / Declined / All** tabs, search by name, mobile, city or
+  email, 25 per page. Click a row (or **Review**) to open it on the right.
+- **Approve** — optional commission rate (empty = the programme's default
+  rate). Creates the Pandit with a Pandit ID and QR code, exactly like adding
+  a Pandit by hand; they can sign in at once with the mobile they applied
+  with. Their photo goes to the usual photo check, and their email gets a
+  confirm link. Anything that didn't work is shown as a warning.
+- **Decline** — a reason is required (three common ones to start from); the
+  Pandit sees it when they try to sign in.
+- Needs the `partners.manage` permission. By default only the Super Admin
+  has it; give it to others on Team & roles. The menu item is shown by role
+  (see "Roles and the menu"), so a member given `partners.manage` by hand
+  can still open the page at `/pandit-applications` even if the menu hides it.
+
+Known gaps for this page: no email to the team when an application arrives
+(the menu count is the alert), no message to the applicant when it is
+approved or declined, and the other Super Admin Pandit pages (Pandit list,
+rates, bank/UPI checks, payouts) are not built yet — their API is ready at
+`/api/v1/admin/pandits`.

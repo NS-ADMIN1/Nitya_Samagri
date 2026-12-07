@@ -1,7 +1,8 @@
 // src/middlewares/error.middleware.ts
 //
 // The single place every error becomes an HTTP response. Response shape:
-//   { success: false, message, errors?: [{ field, message }] }
+//   { success: false, message, errors?: [{ field, message }], code?, details? }
+// `code` and `details` come only from an AppError that set them.
 import { Request, Response, NextFunction } from "express";
 import { logger } from "../utils/logger";
 
@@ -15,12 +16,15 @@ interface IncomingError extends Error {
   type?:          string;
   path?:          string;
   keyValue?:      Record<string, unknown>;
+  details?:       Record<string, unknown>;
 }
 
 interface ErrorReply {
-  status:  number;
-  message: string;
-  errors?: FieldError[];
+  status:   number;
+  message:  string;
+  errors?:  FieldError[];
+  code?:    string;
+  details?: Record<string, unknown>;
 }
 
 /** Turn a known error into a client-safe reply, or null if it's unexpected. */
@@ -31,6 +35,8 @@ function toReply(err: IncomingError): ErrorReply | null {
       status:  err.statusCode || 500,
       message: err.message,
       errors:  Array.isArray(err.errors) ? (err.errors as FieldError[]) : undefined,
+      code:    typeof err.code === "string" ? err.code : undefined,
+      details: err.details && typeof err.details === "object" ? err.details : undefined,
     };
   }
 
@@ -70,6 +76,8 @@ export function errorHandler(err: IncomingError, _req: Request, res: Response, _
     success: false,
     message: reply?.message ?? "Internal server error",
     ...(reply?.errors && { errors: reply.errors }),
+    ...(reply?.code && { code: reply.code }),
+    ...(reply?.details && { details: reply.details }),
     ...(process.env.NODE_ENV === "development" && { stack: err.stack }),
   });
 }

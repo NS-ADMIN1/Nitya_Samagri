@@ -2,7 +2,8 @@
 //
 // The Super Admin's Pandit partner API, mounted at /api/v1/admin/pandits.
 // Staff only, by permission (config/permissions.ts; Super Admin has both):
-//   partners.manage — Pandits, rates, PAN, photos, emails, announcements
+//   partners.manage — Pandits, registration applications, rates, PAN, photos,
+//                     emails, announcements
 //   payouts.manage  — bank / UPI checks, full account details, payouts,
 //                     programme money rules
 import { Router } from "express";
@@ -12,6 +13,9 @@ import { validate } from "../../middlewares/validate.middleware";
 import * as admin from "./pandit-admin.controller";
 import {
   AnnouncementSchema,
+  ApplicationApproveSchema,
+  ApplicationIdParamSchema,
+  ApplicationListQuerySchema,
   MethodIdParamSchema,
   PanditCreateSchema,
   PanditIdParamSchema,
@@ -36,6 +40,7 @@ const either = requirePermission("partners.manage", "payouts.manage");
 const pandit = validate(PanditIdParamSchema, "params");
 const payout = validate(PayoutIdParamSchema, "params");
 const method = validate(MethodIdParamSchema, "params");
+const application = validate(ApplicationIdParamSchema, "params");
 
 router.use(authenticate);
 
@@ -54,6 +59,12 @@ router.get("/program", either, admin.getProgram);
 router.patch("/program", payouts, validate(ProgramUpdateSchema), admin.updateProgram);
 
 router.post("/announcements", partners, validate(AnnouncementSchema), admin.announce);
+
+// Registration applications (sent from panditji.nityasamagri.in/register)
+router.get("/applications", partners, validate(ApplicationListQuerySchema, "query"), admin.listApplications);
+router.get("/applications/:applicationId", partners, application, admin.getApplication);
+router.post("/applications/:applicationId/approve", partners, application, validate(ApplicationApproveSchema), admin.approveApplication);
+router.post("/applications/:applicationId/decline", partners, application, validate(ReasonSchema), admin.declineApplication);
 
 // Pandits
 router.get("/", either, validate(PanditListQuerySchema, "query"), admin.list);

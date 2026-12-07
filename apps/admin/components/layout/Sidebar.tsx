@@ -13,6 +13,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { clearAdminSession, getAdminSession, type AdminUser } from "../../lib/adminAuth";
 import { isActive, navForRole, roleLabel } from "../../lib/nav";
 import { useWaitingCount } from "../../lib/helpChats";
+import { usePendingApplications } from "../../lib/panditApplications";
 import { BRAND } from "../../lib/theme";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
@@ -47,6 +48,10 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
   const groups = navForRole(user?.role);
   // Chats waiting for the team, shown next to "Help chats".
   const waiting = useWaitingCount(user?.role);
+  // Pandit applications waiting for review, next to "Applications" (only asked
+  // for when this person's menu has that item).
+  const showsApplications = groups.some((g) => g.items.some((item) => item.id === "pandit-applications"));
+  const applications = usePendingApplications(showsApplications);
 
   return (
     <>
@@ -117,6 +122,12 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
                     <span className="ml-auto rounded-full bg-gold px-2 py-px text-xs font-bold tabular-nums text-navy">
                       {waiting}
                       <span className="sr-only"> waiting</span>
+                    </span>
+                  )}
+                  {item.id === "pandit-applications" && !!applications && (
+                    <span className="ml-auto rounded-full bg-gold px-2 py-px text-xs font-bold tabular-nums text-navy">
+                      {applications}
+                      <span className="sr-only"> waiting for review</span>
                     </span>
                   )}
                 </Link>

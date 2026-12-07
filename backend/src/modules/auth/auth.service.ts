@@ -31,6 +31,7 @@ import { AppError } from "../../utils/AppError";
 import { logger } from "../../utils/logger";
 import { isStaffEmail } from "../../utils/validators";
 import { attachReferral, ReferralInput } from "../pandit/referral.service";
+import { applicationSignInError } from "../pandit-registration/pandit-registration.rules";
 import {
   EmailOtpVerifyInput,
   PanditEmailCodeVerifyInput,
@@ -443,7 +444,12 @@ export async function loginPanditWithOtp(idToken: string) {
   const { phone, firebaseUid } = await verifyOtpToken(idToken);
 
   const pandit = await findPandit({ phone });
-  if (!pandit) throw new AppError("This mobile number is not registered as a Nitya Samagri Pandit partner.", 403);
+  if (!pandit) {
+    // Sent the registration form but not approved yet (or declined): say so.
+    const applicationError = await applicationSignInError(phone);
+    if (applicationError) throw applicationError;
+    throw new AppError("This mobile number is not registered as a Nitya Samagri Pandit partner.", 403, undefined, "not_registered");
+  }
 
   pandit.firebaseUid = firebaseUid;
   pandit.isVerified = true;
