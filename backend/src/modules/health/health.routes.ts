@@ -17,6 +17,7 @@ import { Router, Request, Response } from "express";
 import mongoose from "mongoose";
 import Razorpay from "razorpay";
 import { redis } from "../../config/redis";
+import { NOT_A_REPLICA_SET, supportsTransactions } from "../../config/database";
 import { env } from "../../config/env";
 import { firebaseAdmin } from "../../config/firebase";
 import { logger } from "../../utils/logger";
@@ -53,6 +54,9 @@ async function checkMongo(): Promise<CheckResult> {
       if (mongoose.connection.readyState !== 1) throw new Error("not connected");
       // ping is cheap and doesn't touch real data
       await withTimeout(mongoose.connection.db!.admin().ping(), 3000);
+      // Orders and payments use transactions, which need a replica set —
+      // a plain single server answers the ping but cannot take an order.
+      if (!(await withTimeout(supportsTransactions(), 3000))) throw new Error(NOT_A_REPLICA_SET);
     });
     return { name: "mongodb", status: "ok", critical: true, latencyMs: ms };
   } catch (err) {
