@@ -11,6 +11,7 @@ networks:
 
 volumes:
   mongo_data:
+  mongo_config:
   redis_data:
   minio_data:
   nginx_logs:
@@ -18,26 +19,64 @@ volumes:
 services:
 
   # ── MongoDB ─────────────────────────────────────────────────────────────────
+  # Runs as a one-member REPLICA SET ("rs0"), not a plain single server.
+  # Placing an order, cancelling one and recording a payment or refund all
+  # use MongoDB transactions, and MongoDB only runs transactions on a replica
+  # set — on a plain server every one of them fails.
+  #
+  #   • entrypoint — MongoDB with a login needs a key file before it will run
+  #     as a replica set. One is made on the first start and kept in the
+  #     mongo_config volume; nothing has to be created by hand.
+  #   • healthcheck — switches the replica set on the first time it runs
+  #     (also for a data volume made before this change: the data stays as it
+  #     is), then reports healthy only once the database accepts writes.
+  #
+  # The replica set knows this server by its Docker name, "mongodb:27017".
+  # Containers connect exactly as before (MONGO_URI below is unchanged). Only
+  # a program on your own PC must add directConnection=true:
+  #   mongodb://…@localhost:27017/nityasamagri?authSource=admin&directConnection=true
   mongodb:
     image: mongo:7
     container_name: nityasamagri_mongodb
     restart: unless-stopped
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        KEY=/data/configdb/replica.key
+        if [ ! -s "$$KEY" ]; then
+          openssl rand -base64 756 > "$$KEY"
+        fi
+        chown mongodb:mongodb "$$KEY"
+        chmod 400 "$$KEY"
+        exec docker-entrypoint.sh mongod --replSet rs0 --keyFile "$$KEY" --bind_ip_all
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-nityasamagri}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-nityasamagri_dev}
       MONGO_INITDB_DATABASE:      nityasamagri
     volumes:
       - mongo_data:/data/db
+      - mongo_config:/data/configdb
       - ./mongo/init.js:/docker-entrypoint-initdb.d/init.js:ro
     ports:
       - "27017:27017"
     networks:
       - nityasamagri
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet
+          -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD"
+          --authenticationDatabase admin
+          --eval 'try { rs.status() } catch (e) { if (e.codeName !== "NotYetInitialized") throw e;
+          rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "mongodb:27017" }] }) }
+          db.hello().isWritablePrimary || quit(1)'
       interval: 10s
-      timeout: 5s
-      retries: 5
+      timeout: 10s
+      retries: 6
+      start_period: 40s
 
   # ── Redis ───────────────────────────────────────────────────────────────────
   redis:

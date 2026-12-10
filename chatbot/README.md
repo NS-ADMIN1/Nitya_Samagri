@@ -27,7 +27,8 @@ The assistant is the multi-agent workflow from
 ### What the assistant can and cannot do
 
 - It reads orders **with the customer's own login**, so it can only ever see that customer's orders.
-- It **never refunds, returns or cancels** anything. It raises a request; the team approves or rejects it in the inbox, and refunds are still done on the admin Orders page.
+- It **never refunds, returns or cancels** anything by itself. It raises a request; the team approves or rejects it in the inbox.
+- When a team member **approves a refund request, the refund is sent** — through the backend's `POST /payments/refund`, with that team member's own login, so only someone with the backend's `orders.manage` permission can approve one. If the refund does not go through, the request stays pending. Approving a **return** request sends no money; once the item is back the team presses **Send refund** on the approved request. Orders paid in cash cannot be refunded from here — the team is told to refund by hand.
 - It only states policies written in `src/knowledge/`. Files still marked `<!-- PLACEHOLDER -->` are ignored, so until the real policies are added, policy questions go to the team.
 - Guests (not logged in) can chat, but cannot have orders looked up.
 - With no `AI_API_KEY`, the service still works: every chat goes straight to the team.
@@ -79,7 +80,8 @@ Team (`apps/admin/lib/helpChats.ts`) — staff token; roles super_admin, admin, 
 | GET | `/api/chat/admin/conversations/{id}` | chat, messages incl. notes, requests |
 | PATCH | `/api/chat/admin/conversations/{id}` | `{priority}` |
 | POST | `/api/chat/admin/conversations/{id}/reply` · `/note` · `/assign` · `/solve` | |
-| POST | `/api/chat/admin/requests/{id}/decision` | `{decision: approved\|rejected, note?}` |
+| POST | `/api/chat/admin/requests/{id}/decision` | `{decision: approved\|rejected, note?, refundAmount?}` — approving a refund request sends the refund |
+| POST | `/api/chat/admin/requests/{id}/refund` | `{amount?}` — send the refund for an approved request |
 
 ## Run it
 

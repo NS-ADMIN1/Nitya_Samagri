@@ -7,6 +7,8 @@ touches them):
     chat_conversations   one document per chat
     chat_messages        one document per message (customer, assistant, team, note)
     chat_requests        return / refund requests the assistant raised for the team
+                         (claim_request() lets only one team member at a time
+                         send money for a request)
     chat_counters        running numbers for the ST-YYYYMMDD-NNNN chat references
 
 `MongoStore` is the real one. `MemoryStore` keeps everything in Python
@@ -58,6 +60,7 @@ class Store(Protocol):
     def insert_request(self, doc: Doc) -> Doc: ...
     def get_request(self, request_id: str) -> Optional[Doc]: ...
     def update_request(self, request_id: str, fields: Doc) -> Optional[Doc]: ...
+    def claim_request(self, request_id: str, now: datetime, stale_before: datetime) -> Optional[Doc]: ...
     def list_requests(self, conversation_id: str) -> list[Doc]: ...
     def find_pending_request(self, user_key: str, order_id: str, kind: str) -> Optional[Doc]: ...
 
@@ -179,6 +182,15 @@ class MemoryStore:
             if not doc:
                 return None
             doc.update(copy.deepcopy(fields))
+            return copy.deepcopy(doc)
+
+    def claim_request(self, request_id: str, now: datetime, stale_before: datetime) -> Optional[Doc]:
+        with self._lock:
+            doc = next((r for r in self.requests if r["_id"] == request_id), None)
+            held = doc.get("money_lock_at") if doc else None
+            if not doc or (held is not None and held >= stale_before):
+                return None
+            doc["money_lock_at"] = now
             return copy.deepcopy(doc)
 
     def list_requests(self, conversation_id: str) -> list[Doc]:
@@ -314,6 +326,15 @@ class MongoStore:
 
     def update_request(self, request_id: str, fields: Doc) -> Optional[Doc]:
         return self.requests.find_one_and_update({"_id": request_id}, {"$set": fields}, return_document=self._return_after)
+
+    def claim_request(self, request_id: str, now: datetime, stale_before: datetime) -> Optional[Doc]:
+        # The condition is part of the update itself, so two team members (or
+        # two server processes) cannot both hold the same request.
+        return self.requests.find_one_and_update(
+            {"_id": request_id, "$or": [{"money_lock_at": None}, {"money_lock_at": {"$lt": stale_before}}]},
+            {"$set": {"money_lock_at": now}},
+            return_document=self._return_after,
+        )
 
     def list_requests(self, conversation_id: str) -> list[Doc]:
         return list(self.requests.find({"conversation_id": conversation_id}).sort("created_at", 1))

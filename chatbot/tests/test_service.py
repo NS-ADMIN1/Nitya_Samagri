@@ -3,6 +3,7 @@
 import pytest
 
 from src.auth import AuthError
+from src.backend_client import BackendError
 from src.graph import HANDOVER_MESSAGE
 from src.service import ServiceError
 
@@ -133,6 +134,157 @@ def test_raised_request_waits_for_the_team(service, who, resolver):
     with pytest.raises(ServiceError) as err:
         service.decide(staff, request["id"], "rejected", None)
     assert err.value.status == 409
+
+
+# ── refunds: approving a refund request sends the money ──────────────────────
+
+def raise_request(service, who, resolver, kind, order_id, token="tok-asha"):
+    """A customer chat in which the assistant raised a request; returns (chat, request)."""
+    caller = who(token)
+    chat = service.start(caller, "payment", order_id, None)["conversation"]
+    resolver.on_call = lambda state, toolbox: toolbox.execute(
+        "raise_return_or_refund_request", {"type": kind, "order_id": order_id, "reason": "Two packets were missing"}
+    )
+    resolver.result = {"final_response": "I have raised a request; our team will review it here."}
+    service.send(caller, chat["id"], "Two packets were missing, please refund me")
+    resolver.on_call = None
+    request = service.detail(who("tok-admin"), chat["id"])["requests"][0]
+    assert request["status"] == "pending" and request["type"] == kind and request["refund"] is None
+    return chat, request
+
+
+def test_approving_a_refund_request_sends_the_refund(service, who, resolver, backend):
+    chat, request = raise_request(service, who, resolver, "refund", "NS-20261101-0001")
+
+    decided = service.decide(who("tok-admin"), request["id"], "approved", None)["request"]
+
+    assert backend.refunds == [
+        {"orderId": "NS-20261101-0001", "amount": 499, "reason": f"Approved in help chat {chat['ref']} by Amit Admin", "by": "Amit Admin"}
+    ]
+    assert decided["status"] == "approved"
+    assert decided["refund"]["status"] == "sent" and decided["refund"]["amount"] == 499 and decided["refund"]["by"] == "Amit Admin"
+    told = service.get(who("tok-asha"), chat["id"])["messages"][-1]["text"]
+    assert "approved" in told and "refund of ₹499 has been sent" in told
+
+    with pytest.raises(ServiceError) as err:  # and never twice
+        service.decide(who("tok-admin"), request["id"], "approved", None)
+    assert err.value.status == 409 and len(backend.refunds) == 1
+
+
+def test_a_part_refund_sends_only_that_amount(service, who, resolver, backend):
+    chat, request = raise_request(service, who, resolver, "refund", "NS-20261101-0001")
+    decided = service.decide(who("tok-admin"), request["id"], "approved", "For the two missing packets.", 120)["request"]
+    assert backend.refunds[0]["amount"] == 120 and decided["refund"]["amount"] == 120
+    told = service.get(who("tok-asha"), chat["id"])["messages"][-1]["text"]
+    assert "₹120" in told and "For the two missing packets." in told
+
+    for bad in (0, -5, "abc", True):
+        with pytest.raises(ServiceError) as err:
+            service.decide(who("tok-admin"), "any", "approved", None, bad)
+        assert err.value.status == 400
+
+
+def test_a_refund_that_does_not_go_through_approves_nothing(service, who, resolver, backend):
+    chat, request = raise_request(service, who, resolver, "refund", "NS-20261101-0001")
+    before = len(service.get(who("tok-asha"), chat["id"])["messages"])
+
+    # Support may use the inbox, but the backend does not let that role refund.
+    with pytest.raises(ServiceError) as err:
+        service.decide(who("tok-support"), request["id"], "approved", None)
+    assert err.value.status == 403 and "not allowed to send refunds" in err.value.message
+
+    # The backend refuses for its own reason (here: the warehouse could not stop the parcel).
+    backend.refund_error = BackendError(409, "This order is already with the warehouse and could not be stopped there")
+    with pytest.raises(ServiceError) as err:
+        service.decide(who("tok-admin"), request["id"], "approved", None)
+    assert err.value.status == 409 and "already with the warehouse" in err.value.message
+
+    # The payment gateway refused (the backend passes its reason on as a 502).
+    backend.refund_error = BackendError(502, "Refund failed: Your account does not have enough balance")
+    with pytest.raises(ServiceError) as err:
+        service.decide(who("tok-admin"), request["id"], "approved", None)
+    assert err.value.status == 409 and err.value.message == "The refund was not sent: Your account does not have enough balance"
+
+    # The backend did not answer: unknown whether money moved, so say exactly that.
+    backend.refund_error = BackendError(0, "timed out")
+    with pytest.raises(ServiceError) as err:
+        service.decide(who("tok-admin"), request["id"], "approved", None)
+    assert err.value.status == 503 and "not certain" in err.value.message
+
+    assert backend.refunds == []
+    assert service.detail(who("tok-admin"), chat["id"])["requests"][0]["status"] == "pending"
+    assert len(service.get(who("tok-asha"), chat["id"])["messages"]) == before  # the customer was told nothing
+
+    # Still pending, so it can be approved once the problem is fixed — or rejected (no money).
+    backend.refund_error = None
+    assert service.decide(who("tok-admin"), request["id"], "approved", None)["request"]["refund"]["status"] == "sent"
+    assert len(backend.refunds) == 1
+
+
+def test_rejecting_a_refund_request_sends_nothing(service, who, resolver, backend):
+    chat, request = raise_request(service, who, resolver, "refund", "NS-20261101-0001")
+    decided = service.decide(who("tok-support"), request["id"], "rejected", "The parcel was delivered complete.")["request"]
+    assert decided["status"] == "rejected" and decided["refund"] is None and backend.refunds == []
+
+
+def test_an_order_refunded_already_is_not_refunded_again(service, who, resolver, backend):
+    chat, request = raise_request(service, who, resolver, "refund", "NS-20261101-0001")
+    backend.refunded["NS-20261101-0001"] = 499  # e.g. the first try went through but its answer was lost
+    decided = service.decide(who("tok-admin"), request["id"], "approved", None)["request"]
+    assert decided["status"] == "approved" and decided["refund"]["status"] == "already_refunded"
+    assert backend.refunds == []
+    assert "already been sent" in service.get(who("tok-asha"), chat["id"])["messages"][-1]["text"]
+
+
+def test_a_cash_order_is_approved_for_a_refund_by_hand(service, who, resolver, backend):
+    chat, request = raise_request(service, who, resolver, "refund", "NS-20261103-0004")
+    decided = service.decide(who("tok-admin"), request["id"], "approved", None)["request"]
+    assert decided["status"] == "approved" and decided["refund"]["status"] == "by_hand"
+    assert backend.refunds == []
+
+    team_view = service.detail(who("tok-admin"), chat["id"])["messages"]
+    assert team_view[-1]["role"] == "note" and "paid in cash" in team_view[-1]["text"]
+    customer_view = service.get(who("tok-asha"), chat["id"])["messages"]
+    assert "Our team will process the refund" in customer_view[-1]["text"]
+    assert all("paid in cash" not in m["text"] for m in customer_view)  # the note is for the team only
+
+
+def test_a_return_is_approved_first_and_refunded_when_the_team_says_so(service, who, resolver, backend):
+    chat, request = raise_request(service, who, resolver, "return", "NS-20261101-0001")
+
+    with pytest.raises(ServiceError) as err:  # not before it is approved
+        service.refund_request(who("tok-admin"), request["id"])
+    assert err.value.status == 409
+
+    approved = service.decide(who("tok-support"), request["id"], "approved", "Pickup tomorrow.")["request"]
+    assert approved["status"] == "approved" and approved["refund"] is None
+    assert backend.refunds == []  # approving a return moves no money
+
+    with pytest.raises(ServiceError) as err:  # support still cannot send money
+        service.refund_request(who("tok-support"), request["id"])
+    assert err.value.status == 403 and backend.refunds == []
+
+    refunded = service.refund_request(who("tok-admin"), request["id"], 200)["request"]
+    assert refunded["status"] == "approved" and refunded["refund"]["status"] == "sent" and refunded["refund"]["amount"] == 200
+    assert backend.refunds[0]["amount"] == 200
+    assert "refund of ₹200 for order NS-20261101-0001 has been sent" in service.get(who("tok-asha"), chat["id"])["messages"][-1]["text"]
+
+    with pytest.raises(ServiceError) as err:  # once only
+        service.refund_request(who("tok-admin"), request["id"])
+    assert err.value.status == 409 and len(backend.refunds) == 1
+
+
+def test_only_one_team_member_at_a_time_can_send_a_requests_money(service, who, resolver, backend, store):
+    chat, request = raise_request(service, who, resolver, "refund", "NS-20261101-0001")
+    assert store.claim_request(request["id"], service.now(), service.now())  # someone is mid-way through it
+
+    with pytest.raises(ServiceError) as err:
+        service.decide(who("tok-admin"), request["id"], "approved", None)
+    assert err.value.status == 409 and backend.refunds == []
+
+    for _ in range(130):  # the hold stops counting after two minutes (the test clock moves 1 s per call)
+        service.now()
+    assert service.decide(who("tok-admin"), request["id"], "approved", None)["request"]["refund"]["status"] == "sent"
 
 
 def test_photo_goes_to_s3_and_to_the_team(service, who, s3):

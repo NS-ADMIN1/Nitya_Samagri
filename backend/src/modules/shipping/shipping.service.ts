@@ -5,7 +5,6 @@
 // booking or NDR handling on our side.
 import crypto from "crypto";
 import { Order } from "../../database/models/Order";
-import { OrderItem } from "../../database/models/OrderItem";
 import { OrderTimeline } from "../../database/models/OrderTimeline";
 import { Address } from "../../database/models/Address";
 import { User } from "../../database/models/User";
@@ -14,8 +13,10 @@ import { env } from "../../config/env";
 import { AppError } from "../../utils/AppError";
 import { logger } from "../../utils/logger";
 import { notifyStatusChanged } from "../../notifications/order.notifications";
-import { FREE_SHIPPING_FROM, ORDER_STAFF_ROLES } from "../orders/order.rules";
+import { BEFORE_SHIPPING, FREE_SHIPPING_FROM, ORDER_STAFF_ROLES } from "../orders/order.rules";
 import { applyCourierUpdate } from "../orders/order.service";
+import { eshopboxOrderFor } from "./shipping.handoff";
+import { handOffBlocker } from "./shipping.rules";
 import { ShippingRatesQuery } from "./shipping.schema";
 
 const ESTIMATED_DAYS = "3-5 business days";
@@ -60,66 +61,71 @@ export async function trackOrder(orderId: string, viewer: { userId: string; role
 
 // ── Admin ─────────────────────────────────────────────────────────────────────
 
-/** Hand an order to Eshopbox for packing and delivery. */
+/**
+ * Hand an order to Eshopbox for packing and delivery.
+ *
+ * An order is handed over once only. Eshopbox is given the full amount the
+ * customer pays (items, GST and shipping, less any discount) and, for cash
+ * on delivery, that same amount as the cash to collect.
+ */
 export async function handOffToEshopbox(orderId: string) {
   const order = await Order.findOne({ orderId });
   if (!order) throw new AppError("Order not found", 404);
 
-  const [items, user, savedAddress] = await Promise.all([
-    OrderItem.find({ orderId: order._id }),
+  const blocker = handOffBlocker(order);
+  if (blocker) throw new AppError(blocker, 409);
+
+  const [user, savedAddress] = await Promise.all([
     User.findById(order.userId).select("name email phone").lean(),
     Address.findById(order.addressId).select("phone").lean(),
   ]);
 
-  // The address is the copy saved on the order when it was placed, so it is
-  // still right even if the customer has since edited or deleted the address.
   const phone = savedAddress?.phone || user?.phone;
   if (!phone) throw new AppError("This order has no contact phone number", 400);
 
-  const ebOrder = await eshopboxService.createOrder({
-    orderId:   order.orderId,
-    orderDate: order.createdAt.toISOString(),
-    customer: {
-      name:     order.address.name,
-      email:    user?.email || "",
+  // Claim the hand-off BEFORE calling Eshopbox. The check is part of the
+  // update itself, so two clicks — or two team members — at the same moment
+  // cannot both send the order.
+  const claimed = await Order.findOneAndUpdate(
+    { _id: order._id, handedOffAt: { $exists: false }, status: { $in: BEFORE_SHIPPING } },
+    { $set: { handedOffAt: new Date() } },
+    { new: true }
+  );
+  if (!claimed) throw new AppError("This order has already been handed to Eshopbox", 409);
+
+  let eshopboxOrderId: string;
+  try {
+    const request = await eshopboxOrderFor(claimed, {
+      // Eshopbox needs an email on every order; customers who signed up with
+      // only a phone number get the store's own address.
+      email: user?.email || env.GMAIL_USER || "",
       phone,
-      address:  order.address.line1,
-      address2: order.address.line2 || "",
-      city:     order.address.city,
-      state:    order.address.state,
-      pincode:  order.address.pin,
-      country:  "IN",
-    },
-    items: items.map((item) => ({
-      name:          item.productName,
-      sku:           item.sku,
-      units:         item.qty,
-      selling_price: item.price,
-    })),
-    paymentMethod: order.paymentMethod === "cod" ? "COD" : "Prepaid",
-    subTotal:      order.subtotal,
-    length:  20,
-    breadth: 15,
-    height:  10,
-    weight:  0.5,
-  });
+    });
+    ({ eshopboxOrderId } = await eshopboxService.createOrder(request));
+  } catch (err) {
+    // Eshopbox did not take it — release the claim so it can be tried again.
+    await Order.updateOne({ _id: order._id }, { $unset: { handedOffAt: 1 } });
+    throw err;
+  }
+
+  await Order.updateOne({ _id: order._id }, { $set: { eshopboxOrderId } });
 
   // Handing off confirms a new order; an order already further along keeps its status.
-  const wasPending = order.status === "pending";
-  if (wasPending) {
-    order.status = "confirmed";
-    await order.save();
-  }
+  const confirmed = await Order.findOneAndUpdate(
+    { _id: order._id, status: "pending" },
+    { $set: { status: "confirmed" } },
+    { new: true }
+  );
 
   await OrderTimeline.create({
     orderId: order._id,
-    status:  order.status,
-    note:    `Handed off to Eshopbox for fulfillment | Eshopbox order: ${ebOrder.eshopboxOrderId}`,
+    status:  confirmed ? "confirmed" : claimed.status,
+    note:    `Handed off to Eshopbox for fulfillment | Eshopbox order: ${eshopboxOrderId}`,
   });
 
-  if (wasPending) notifyStatusChanged(order);
+  if (confirmed) notifyStatusChanged(confirmed);
 
-  return { eshopboxOrderId: ebOrder.eshopboxOrderId };
+  return { eshopboxOrderId };
 }
 
 // ── Eshopbox webhook ──────────────────────────────────────────────────────────

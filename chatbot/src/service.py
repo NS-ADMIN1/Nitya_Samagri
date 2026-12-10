@@ -9,6 +9,15 @@ Chat status:
     agent    a team member has replied
     solved   closed by the team or confirmed by the customer
 
+Requests (raised by the assistant, decided by the team):
+    return   approving records the decision; no money moves yet. Once the
+             item is back (or is not wanted back) the team sends the refund
+             with refund_request().
+    refund   approving SENDS the refund, through the backend's
+             POST /payments/refund with the team member's own login — so
+             only someone the backend allows to refund can approve one. If
+             the refund does not go through, the request stays pending.
+
 The JSON shapes returned here are the contract with the two frontends:
     customer side  apps/web/lib/chatApi.ts      (ChatConversation, ChatMessage)
     team side      apps/admin/lib/helpChats.ts  (AdminChat, AdminChatMessage, ChatRequest)
@@ -35,6 +44,17 @@ PRIORITIES = ("low", "medium", "high")
 MAX_TEXT = 2000
 MAX_NOTE = 500
 IST = timezone(timedelta(hours=5, minutes=30))
+
+# Backend payment statuses that mean money was received for the order.
+PAID_STATUSES = ("paid", "partially_refunded")
+# How long one team member holds a request while it is decided or refunded.
+# A hold left behind by a crash stops counting after this long.
+REQUEST_HOLD_SECONDS = 120
+BANK_DELAY = "Your bank may take a few working days to show it."
+CASH_ORDER_NOTE = (
+    "This order was paid in cash, so no money was sent automatically. Refund the customer by UPI or "
+    "bank transfer, then mark the order Refunded on the Orders page."
+)
 
 # Runs the agents for one message: (state, toolbox) -> final state.
 Resolver = Callable[[ChatState, Toolbox], ChatState]
@@ -78,6 +98,44 @@ def clean_text(text: Any, limit: int = MAX_TEXT) -> str:
     if len(value) > limit:
         raise ServiceError(400, f"Please keep messages under {limit} characters.")
     return value
+
+
+def clean_amount(value: Any) -> Optional[float]:
+    """A refund amount in rupees, or None for "everything that is left"."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 10_000_000:
+        raise ServiceError(400, "Enter a refund amount above 0, or leave it empty to refund everything.")
+    return round(float(value), 2)
+
+
+def rupees(amount: Any) -> str:
+    try:
+        value = float(amount)
+    except (TypeError, ValueError):
+        return "the amount paid"
+    return f"₹{value:,.0f}" if value == int(value) else f"₹{value:,.2f}"
+
+
+def _refund_failed(exc: BackendError) -> ServiceError:
+    """What to tell the team member when the backend did not send a refund."""
+    if exc.status == 401:
+        return ServiceError(401, "Your login has expired. Please log in again.")
+    if exc.status == 403:
+        return ServiceError(403, "Your account is not allowed to send refunds. Ask an admin to approve this request.")
+    if exc.status == 404:
+        return ServiceError(404, "This order could not be found.")
+    # 502 is the backend saying the payment gateway (or the warehouse) refused:
+    # a definite "no", with the reason. Any other 5xx, or no answer at all,
+    # leaves it unknown whether money moved.
+    if exc.status == 0 or (exc.status >= 500 and exc.status != 502):
+        return ServiceError(
+            503,
+            "The order system did not answer, so it is not certain whether the refund was sent. "
+            "Open the order to check before trying again.",
+        )
+    reason = exc.message.removeprefix("Refund failed: ")
+    return ServiceError(409, f"The refund was not sent: {reason}")
 
 
 class ChatService:
@@ -157,6 +215,17 @@ class ChatService:
 
     @staticmethod
     def request_view(r: Doc) -> dict[str, Any]:
+        # refund.status:  "sent"              the money was sent back through the payment gateway
+        #                 "already_refunded"  the order had been refunded before; nothing was sent again
+        #                 "by_hand"           paid in cash — the team refunds by UPI / bank transfer
+        refund = None
+        if r.get("refund_status"):
+            refund = {
+                "status": r["refund_status"],
+                "amount": r.get("refund_amount"),
+                "by": r.get("refunded_by"),
+                "at": iso(r.get("refunded_at")),
+            }
         return {
             "id": r["_id"],
             "type": r["type"],
@@ -167,6 +236,7 @@ class ChatService:
             "decisionNote": r.get("decision_note"),
             "createdAt": iso(r.get("created_at")),
             "decidedAt": iso(r.get("decided_at")),
+            "refund": refund,
         }
 
     # ── helpers ───────────────────────────────────────────────────────────
@@ -478,10 +548,72 @@ class ChatService:
         updated = self.store.update_conversation(conversation_id, {"priority": priority})
         return {"conversation": self.admin_chat_view(updated)}  # type: ignore[arg-type]
 
-    def decide(self, caller: Caller, request_id: str, decision: Any, note: Any) -> dict[str, Any]:
+    # ── requests: decisions and refunds ───────────────────────────────────
+    def _hold_request(self, request_id: str) -> Doc:
+        """One team member at a time may decide or refund a request (the service runs as several processes)."""
+        now = self.now()
+        held = self.store.claim_request(request_id, now, now - timedelta(seconds=REQUEST_HOLD_SECONDS))
+        if not held:
+            raise ServiceError(409, "Someone else is working on this request right now. Please check again in a moment.")
+        return held
+
+    def _release_request(self, request_id: str) -> None:
+        self.store.update_request(request_id, {"money_lock_at": None})
+
+    def _send_refund(self, caller: Caller, request: Doc, amount: Optional[float]) -> Doc:
+        """
+        Send a request's refund through the backend, with this team member's
+        own login, and return what to record on the request (refund_status and
+        friends — see request_view). Raises ServiceError when no refund was
+        sent; the request must then be left as it was.
+        """
+        order_id = request["order_id"]
+        done: Doc = {"refunded_by": caller.name or "Team", "refunded_at": self.now()}
+        try:
+            order = self.backend.order(caller.token, order_id)
+            payment = order.get("paymentStatus")
+
+            if payment == "refunded":
+                # Refunded some other way, or by an earlier try whose answer was lost.
+                return {**done, "refund_status": "already_refunded", "refund_amount": order.get("refundAmount") or order.get("total")}
+            if payment not in PAID_STATUSES:
+                raise ServiceError(409, "Nothing has been paid on this order, so there is nothing to refund.")
+            if not order.get("razorpayPaymentId"):
+                return {**done, "refund_status": "by_hand", "refund_amount": None}
+
+            conversation = self.store.get_conversation(request["conversation_id"]) or {}
+            reason = f"Approved in help chat {conversation.get('ref') or ''} by {caller.name or 'the team'}".replace("  ", " ")
+            sent = self.backend.refund(caller.token, order_id, amount, reason)
+        except BackendError as exc:
+            raise _refund_failed(exc) from exc
+
+        return {**done, "refund_status": "sent", "refund_amount": sent.get("amount"), "refund_id": sent.get("refundId")}
+
+    @staticmethod
+    def _refund_line(outcome: Doc, order_id: str = "") -> str:
+        """What the customer is told about the money."""
+        about = f" for order {order_id}" if order_id else ""
+        if outcome.get("refund_status") == "sent":
+            return f"A refund of {rupees(outcome.get('refund_amount'))}{about} has been sent to your original payment method. {BANK_DELAY}"
+        if outcome.get("refund_status") == "already_refunded":
+            return f"The refund{about or ' for this order'} has already been sent to your original payment method. {BANK_DELAY}"
+        return f"Our team will process the refund{about} and update you here."
+
+    def _tell_customer(self, caller: Caller, request: Doc, text: str, cash_order: bool) -> None:
+        conversation = self.store.get_conversation(request["conversation_id"])
+        if not conversation or conversation["status"] == "solved":
+            return
+        self._join(caller, conversation)
+        self.store.update_conversation(conversation["_id"], {"status": "agent"})
+        self._add_message(conversation["_id"], "agent", text, agent_name=caller.first_name, staff_id=caller.user_id)
+        if cash_order:
+            self._add_message(conversation["_id"], "note", CASH_ORDER_NOTE, agent_name="Assistant")
+
+    def decide(self, caller: Caller, request_id: str, decision: Any, note: Any, refund_amount: Any = None) -> dict[str, Any]:
         require_help_chat_staff(caller)
         if decision not in ("approved", "rejected"):
             raise ServiceError(400, "Decision must be approved or rejected.")
+        amount = clean_amount(refund_amount)
         request = self.store.get_request(request_id)
         if not request:
             raise ServiceError(404, "Request not found.")
@@ -489,26 +621,73 @@ class ChatService:
             raise ServiceError(409, "This request has already been decided.")
         note_text = str(note or "").strip()[:MAX_NOTE] or None
 
+        outcome: Doc = {}
+        request = self._hold_request(request_id)
+        try:
+            if request["status"] != "pending":
+                raise ServiceError(409, "This request has already been decided.")
+            # Approving a refund request sends the money. If that fails, this
+            # raises and the request stays pending — never "approved" with no refund.
+            if decision == "approved" and request["type"] == "refund":
+                outcome = self._send_refund(caller, request, amount)
+        except Exception:
+            self._release_request(request_id)
+            raise
+
         updated = self.store.update_request(
             request_id,
-            {"status": decision, "decided_by": caller.name or "Team", "decision_note": note_text, "decided_at": self.now()},
+            {
+                "status": decision,
+                "decided_by": caller.name or "Team",
+                "decision_note": note_text,
+                "decided_at": self.now(),
+                "money_lock_at": None,
+                **outcome,
+            },
         )
 
-        conversation = self.store.get_conversation(request["conversation_id"])
-        if conversation and conversation["status"] != "solved":
-            what = "refund" if request["type"] == "refund" else "return / replacement"
-            if decision == "approved":
-                text = (
-                    f"Your {what} request for order {request['order_id']} has been approved. "
-                    + ("Our team will process the refund and update you here." if request["type"] == "refund" else "Our team will share the next steps here.")
-                )
-            else:
-                text = f"We are sorry, we could not approve your {what} request for order {request['order_id']}."
-            if note_text:
-                text += f" {note_text}"
-            self._join(caller, conversation)
-            self.store.update_conversation(conversation["_id"], {"status": "agent"})
-            self._add_message(conversation["_id"], "agent", text, agent_name=caller.first_name, staff_id=caller.user_id)
+        what = "refund" if request["type"] == "refund" else "return / replacement"
+        if decision == "approved":
+            text = f"Your {what} request for order {request['order_id']} has been approved. " + (
+                self._refund_line(outcome) if request["type"] == "refund" else "Our team will share the next steps here."
+            )
+        else:
+            text = f"We are sorry, we could not approve your {what} request for order {request['order_id']}."
+        if note_text:
+            text += f" {note_text}"
+        self._tell_customer(caller, request, text, cash_order=outcome.get("refund_status") == "by_hand")
+
+        return {"request": self.request_view(updated or request)}
+
+    def refund_request(self, caller: Caller, request_id: str, refund_amount: Any = None) -> dict[str, Any]:
+        """
+        Send the refund for a request that is already approved — a return
+        whose item is back (or is not wanted back), or a refund request that
+        was approved before approving sent money.
+        """
+        require_help_chat_staff(caller)
+        amount = clean_amount(refund_amount)
+        if not self.store.get_request(request_id):
+            raise ServiceError(404, "Request not found.")
+
+        request = self._hold_request(request_id)
+        try:
+            if request["status"] != "approved":
+                raise ServiceError(409, "Only an approved request can be refunded.")
+            if request.get("refund_status") in ("sent", "already_refunded"):
+                raise ServiceError(409, "The refund for this request has already been sent.")
+            outcome = self._send_refund(caller, request, amount)
+        except Exception:
+            self._release_request(request_id)
+            raise
+
+        updated = self.store.update_request(request_id, {"money_lock_at": None, **outcome})
+        self._tell_customer(
+            caller,
+            request,
+            self._refund_line(outcome, request["order_id"]),
+            cash_order=outcome["refund_status"] == "by_hand",
+        )
 
         return {"request": self.request_view(updated or request)}
 

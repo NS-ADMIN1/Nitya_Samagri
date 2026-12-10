@@ -6,9 +6,13 @@
 // chat is about (read from the main backend, GET /orders/:orderId), the
 // chat's priority, and any return or refund requests the assistant raised.
 //
-// Approving a request records the decision and tells the customer in the
-// chat. It does not move money: refunds are still done on the Orders page,
-// which the "Open order" link goes to.
+// Deciding a request records the decision and tells the customer in the chat.
+//   • Approving a REFUND request sends the money back straight away, through
+//     the payment gateway (the staff member needs the right to refund).
+//   • Approving a RETURN request sends no money. Once the item is back, the
+//     "Send refund" button on the approved request sends it.
+//   • An order paid in cash cannot be refunded from here: the team sends the
+//     money by hand and marks the order Refunded on the Orders page.
 
 import { useState } from "react";
 import useSWR from "swr";
@@ -17,6 +21,7 @@ import {
   customerLabel,
   decideRequest,
   PRIORITY_META,
+  refundRequest,
   REQUEST_META,
   setPriority,
   type ChatDetail,
@@ -76,20 +81,73 @@ function OrderSummary({ orderId }: { orderId: string }) {
   );
 }
 
+const AMOUNT_HINT = "Leave the amount empty to refund everything that was paid.";
+
+/** The refund amount box: empty means "everything"; anything else must be a number above 0. */
+function readAmount(text: string): { amount?: number; error?: string } {
+  if (!text.trim()) return {};
+  const amount = Number(text);
+  return amount > 0 ? { amount } : { error: "Enter a refund amount above 0, or leave it empty." };
+}
+
+function AmountInput({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <>
+      <label htmlFor={id} className="sr-only">
+        Refund amount in rupees (optional)
+      </label>
+      <input
+        id={id}
+        type="number"
+        inputMode="decimal"
+        min="0"
+        step="0.01"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Refund amount ₹ (optional)"
+        className="h-10 rounded-[10px] border border-field px-3 text-sm text-navy outline-none placeholder:text-slate focus:border-navy"
+      />
+    </>
+  );
+}
+
+/** What happened to the money, once it has been dealt with. */
+function refundLine(request: ChatRequest): string {
+  const refund = request.refund;
+  if (!refund) return "";
+  const who = `${refund.by ? ` by ${refund.by}` : ""}${refund.at ? ` · ${formatDateTime(refund.at)}` : ""}`;
+  if (refund.status === "sent") return `Refund of ${formatINR(refund.amount || 0)} sent${who}`;
+  if (refund.status === "already_refunded") return "This order had already been refunded — no money was sent again.";
+  return "Paid in cash — no money was sent. Refund by UPI or bank transfer, then mark the order Refunded on the order page.";
+}
+
 function RequestCard({ request, onChanged }: { request: ChatRequest; onChanged: () => void }) {
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState<null | "approved" | "rejected">(null);
+  const [amount, setAmount] = useState("");
+  const [busy, setBusy] = useState<null | "approved" | "rejected" | "refund">(null);
   const [error, setError] = useState("");
   const meta = REQUEST_META[request.status];
+  const isRefund = request.type === "refund";
+  // An approved request whose money has not been dealt with yet: a return
+  // waiting for its item, or a refund approved before approving sent money.
+  const canSendRefund = request.status === "approved" && !request.refund;
 
-  const decide = async (decision: "approved" | "rejected") => {
-    setBusy(decision);
+  const run = async (action: "approved" | "rejected" | "refund") => {
+    const money = action === "rejected" ? {} : readAmount(amount);
+    if (money.error) {
+      setError(money.error);
+      return;
+    }
+    setBusy(action);
     setError("");
     try {
-      await decideRequest(request.id, decision, note.trim() || undefined);
+      if (action === "refund") await refundRequest(request.id, money.amount);
+      else await decideRequest(request.id, action, note.trim() || undefined, isRefund ? money.amount : undefined);
       onChanged();
     } catch (e) {
-      setError(errorMessage(e, "this request"));
+      // The chat service says exactly why a refund was not sent ("Your account
+      // is not allowed to send refunds", the payment gateway's reason, …) — show its words.
+      setError((e as { message?: string } | null)?.message || errorMessage(e, "this request"));
     } finally {
       setBusy(null);
     }
@@ -99,7 +157,7 @@ function RequestCard({ request, onChanged }: { request: ChatRequest; onChanged: 
     <li className="flex flex-col gap-2 rounded-[10px] border border-line p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-semibold">
-          {request.type === "refund" ? "Refund" : "Return / replace"} · {request.orderId}
+          {isRefund ? "Refund" : "Return / replace"} · {request.orderId}
         </span>
         <StatusPill tone={meta.tone}>{meta.label}</StatusPill>
       </div>
@@ -119,27 +177,44 @@ function RequestCard({ request, onChanged }: { request: ChatRequest; onChanged: 
             placeholder="Note to the customer (optional)"
             className="h-10 rounded-[10px] border border-field px-3 text-sm text-navy outline-none placeholder:text-slate focus:border-navy"
           />
-          <div className="flex gap-2">
-            <Button size="sm" icon="check" loading={busy === "approved"} disabled={!!busy} onClick={() => decide("approved")}>
-              Approve
+          {isRefund && <AmountInput id={`req-amount-${request.id}`} value={amount} onChange={setAmount} />}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" icon="check" loading={busy === "approved"} disabled={!!busy} onClick={() => run("approved")}>
+              {isRefund ? "Approve and send refund" : "Approve"}
             </Button>
-            <Button variant="danger" size="sm" loading={busy === "rejected"} disabled={!!busy} onClick={() => decide("rejected")}>
+            <Button variant="danger" size="sm" loading={busy === "rejected"} disabled={!!busy} onClick={() => run("rejected")}>
               Reject
             </Button>
           </div>
-          {request.type === "refund" && (
-            <p className="text-[11px] leading-relaxed text-slate">
-              Approving does not send money. Do the refund from the order page.
-            </p>
-          )}
+          <p className="text-[11px] leading-relaxed text-slate">
+            {isRefund
+              ? `Approving sends the money back now, to the way the customer paid. ${AMOUNT_HINT}`
+              : "Approving a return sends no money. Send the refund from here once the item is back."}
+          </p>
         </>
       ) : (
-        <p className="text-[11px] text-slate">
-          {meta.label}
-          {request.decidedBy ? ` by ${request.decidedBy}` : ""}
-          {request.decidedAt ? ` · ${formatDateTime(request.decidedAt)}` : ""}
-          {request.decisionNote ? ` — “${request.decisionNote}”` : ""}
-        </p>
+        <>
+          <p className="text-[11px] text-slate">
+            {meta.label}
+            {request.decidedBy ? ` by ${request.decidedBy}` : ""}
+            {request.decidedAt ? ` · ${formatDateTime(request.decidedAt)}` : ""}
+            {request.decisionNote ? ` — “${request.decisionNote}”` : ""}
+          </p>
+          {request.refund && <p className="text-[11px] font-semibold text-navy">{refundLine(request)}</p>}
+          {canSendRefund && (
+            <>
+              <AmountInput id={`req-amount-${request.id}`} value={amount} onChange={setAmount} />
+              <div className="flex gap-2">
+                <Button size="sm" loading={busy === "refund"} disabled={!!busy} onClick={() => run("refund")}>
+                  Send refund
+                </Button>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate">
+                No money has been sent for this request yet. Send refund pays it back now, to the way the customer paid. {AMOUNT_HINT}
+              </p>
+            </>
+          )}
+        </>
       )}
       {error && <Notice tone="error">{error}</Notice>}
     </li>
