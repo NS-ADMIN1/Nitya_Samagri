@@ -22,6 +22,7 @@ import { clearProductCache } from "../../cache/product.cache";
 import { releaseOrderHolds } from "../orders/order.stock";
 import { syncCommissionInBackground } from "../pandit/commission.service";
 import { removeOrderedItemsInBackground } from "../cart/cart.service";
+import { cancelAtEshopbox, stopAtWarehouse } from "../shipping/shipping.handoff";
 import {
   alertTeam,
   notifyPaymentFailed,
@@ -356,7 +357,10 @@ async function applyRefund(
   refundId: string,
   options: { alreadyCounted: boolean; note?: string }
 ): Promise<IOrder> {
-  const result: { order?: IOrder; restocked: Types.ObjectId[] } = { restocked: [] };
+  const result: { order?: IOrder; restocked: Types.ObjectId[]; endedBeforeShipping: boolean } = {
+    restocked: [],
+    endedBeforeShipping: false,
+  };
 
   const session = await mongoose.startSession();
   try {
@@ -377,6 +381,7 @@ async function applyRefund(
       if (fullyRefunded) {
         const neverShipped = BEFORE_SHIPPING.includes(order.status) || order.status === "cancelled";
         result.restocked = neverShipped ? await releaseOrderHolds(order, session, { releaseCoupon: true }) : [];
+        result.endedBeforeShipping = BEFORE_SHIPPING.includes(order.status);
         order.status = "refunded";
       }
       await order.save({ session });
@@ -418,6 +423,20 @@ async function applyRefund(
 
   const order = result.order as IOrder;
   await clearProductCache(result.restocked);
+
+  // refundOrder() already stopped the order at the warehouse before sending
+  // the money. A refund made in the Razorpay dashboard gets here with the
+  // money already gone, so the warehouse is asked now and the team is told
+  // if it cannot be stopped.
+  if (result.endedBeforeShipping) {
+    cancelAtEshopbox(order, "Order refunded before shipping").catch((err) =>
+      alertTeam(
+        order.orderId,
+        `Refunded in full, but it could not be cancelled in Eshopbox (${err instanceof Error ? err.message : "unknown error"}). Cancel it in Eshopbox by hand so it is not shipped.`
+      )
+    );
+  }
+
   notifyRefund(order, amount);
   if (order.status === "refunded") notifyStatusChanged(order);
   syncCommissionInBackground(order._id as Types.ObjectId); // a refund lowers or ends the Pandit commission
@@ -443,6 +462,14 @@ export async function refundOrder(input: RefundInput) {
       `Refund would exceed order total. Already refunded ₹${alreadyRefunded.toFixed(2)} of ₹${order.total.toFixed(2)} — max additional refund is ₹${remaining.toFixed(2)}.`,
       400
     );
+  }
+
+  // Refunding everything on an order that has not shipped ends the order
+  // (applyRefund marks it refunded and puts its stock back). If it is already
+  // with Eshopbox it must be stopped there first; if the warehouse cannot
+  // stop it, this throws and no money is sent.
+  if (BEFORE_SHIPPING.includes(order.status) && thisRefund >= remaining - EPSILON) {
+    await stopAtWarehouse(order, input.reason || "Order refunded before shipping");
   }
 
   // Count this refund against the order BEFORE asking Razorpay for it. The

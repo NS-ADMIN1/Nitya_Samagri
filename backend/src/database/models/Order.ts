@@ -39,6 +39,9 @@ export interface IOrder extends Document {
   refundAmount?: number;
   trackingNo?: string;
   courierName?: string;
+  handedOffAt?: Date;          // set when the order is handed to Eshopbox — an order is handed over once only
+  eshopboxOrderId?: string;    // Eshopbox's own number for the order
+  eshopboxCancelledAt?: Date;  // set when Eshopbox accepted our request to cancel it
   invoiceNo?: string;   // tax invoice number, given the first time the invoice is opened
   invoiceDate?: Date;
   stockReleased: boolean; // true once this order's items were put back into stock (cancelled / returned / refunded before shipping)
@@ -90,6 +93,9 @@ const orderSchema = new Schema<IOrder>(
     refundAmount: { type: Number, default: 0 },
     trackingNo: { type: String, index: true, sparse: true },
     courierName: { type: String },
+    handedOffAt: { type: Date },
+    eshopboxOrderId: { type: String },
+    eshopboxCancelledAt: { type: Date },
     invoiceNo: { type: String, index: true, sparse: true, unique: true },
     invoiceDate: { type: Date },
     stockReleased: { type: Boolean, default: false },

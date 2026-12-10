@@ -18,7 +18,7 @@ import { AppError } from "../../utils/AppError";
 import { logger } from "../../utils/logger";
 import { paginate } from "../../utils/paginate";
 import { escapeRegex } from "../../utils/escapeRegex";
-import { notifyOrderPlaced, notifyStatusChanged } from "../../notifications/order.notifications";
+import { alertTeam, notifyOrderPlaced, notifyStatusChanged } from "../../notifications/order.notifications";
 import { refundAutomatically } from "../payments/payment.service";
 import {
   BEFORE_SHIPPING,
@@ -34,6 +34,7 @@ import { assertCouponUsable } from "../coupons/coupon.service";
 import { releaseOrderHolds, reserveStock } from "./order.stock";
 import { syncCommissionInBackground } from "../pandit/commission.service";
 import { removeOrderedItemsInBackground } from "../cart/cart.service";
+import { stopAtWarehouse } from "../shipping/shipping.handoff";
 import { AdminOrdersQuery, CreateOrderInput, MyOrdersQuery, UpdateStatusInput } from "./order.schema";
 
 type OrderStatus = IOrder["status"];
@@ -282,8 +283,15 @@ type RefundOutcome = "none" | "started" | "failed";
 
 /**
  * Cancel an order and settle everything that follows from it:
- *   1. in one transaction: stock and coupon go back, status → cancelled, timeline
- *   2. if it was paid online, the money is refunded automatically
+ *   1. if it was handed to Eshopbox, it is cancelled there first
+ *   2. in one transaction: stock and coupon go back, status → cancelled, timeline
+ *   3. if it was paid online, the money is refunded automatically
+ *
+ * Step 1 comes first on purpose. If the warehouse cannot stop the order
+ * (already packed or shipped, or Eshopbox cannot be reached) this throws
+ * and nothing is cancelled or refunded here — otherwise the customer would
+ * get their money back for a parcel that still goes out. `fromEshopbox`
+ * skips step 1: the cancellation came from Eshopbox itself.
  *
  * `stillAllowed` is re-checked inside the transaction on a fresh copy of the
  * order, so an order that changed in the meantime (paid, shipped, already
@@ -292,9 +300,17 @@ type RefundOutcome = "none" | "started" | "failed";
 async function cancelAndSettle(
   orderDbId: Types.ObjectId,
   note: string,
-  options: { stillAllowed?: (order: IOrder) => boolean; email?: boolean } = {}
+  options: { stillAllowed?: (order: IOrder) => boolean; email?: boolean; fromEshopbox?: boolean } = {}
 ): Promise<{ refund: RefundOutcome } | null> {
   const result: { order?: IOrder; restocked: Types.ObjectId[] } = { restocked: [] };
+
+  let stoppedAtWarehouse = false;
+  if (!options.fromEshopbox) {
+    const current = await Order.findById(orderDbId);
+    if (!current || !canChangeStatus(current.status, "cancelled")) return null;
+    if (options.stillAllowed && !options.stillAllowed(current)) return null;
+    stoppedAtWarehouse = await stopAtWarehouse(current, note);
+  }
 
   const session = await mongoose.startSession();
   try {
@@ -308,7 +324,10 @@ async function cancelAndSettle(
       result.restocked = await releaseOrderHolds(order, session, { releaseCoupon: true });
       order.status = "cancelled";
       await order.save({ session });
-      await OrderTimeline.create([{ orderId: order._id, status: "cancelled", note }], { session });
+      await OrderTimeline.create(
+        [{ orderId: order._id, status: "cancelled", note: stoppedAtWarehouse ? `${note} | Cancelled in Eshopbox too` : note }],
+        { session }
+      );
 
       result.order = order;
     });
@@ -317,7 +336,13 @@ async function cancelAndSettle(
   }
 
   const order = result.order;
-  if (!order) return null;
+  if (!order) {
+    if (stoppedAtWarehouse) {
+      const left = await Order.findById(orderDbId).select("orderId status").lean();
+      if (left) alertTeam(left.orderId, `Cancelled in Eshopbox, but the order here changed meanwhile and is still ${label(left.status)}. Check it.`);
+    }
+    return null;
+  }
 
   await clearProductCache(result.restocked);
   notifyStatusChanged(order, { email: options.email });
@@ -403,6 +428,15 @@ interface StatusChange {
  */
 async function applyStatus(orderDbId: Types.ObjectId, change: StatusChange, location?: string): Promise<IOrder> {
   const result: { order?: IOrder; restocked: Types.ObjectId[] } = { restocked: [] };
+
+  // Marking an order refunded before it has shipped ends it, exactly like a
+  // cancellation — so it must be stopped at the warehouse first (see cancelAndSettle).
+  if (change.status === "refunded") {
+    const current = await Order.findById(orderDbId);
+    if (current && BEFORE_SHIPPING.includes(current.status)) {
+      await stopAtWarehouse(current, change.note || "Order refunded before shipping");
+    }
+  }
 
   const session = await mongoose.startSession();
   try {
@@ -506,7 +540,7 @@ export async function applyCourierUpdate(
   const note = `Eshopbox update: ${details.courierStatus}${details.location ? ` at ${details.location}` : ""}`;
 
   if (status === "cancelled") {
-    await cancelAndSettle(order._id as Types.ObjectId, note);
+    await cancelAndSettle(order._id as Types.ObjectId, note, { fromEshopbox: true });
     return;
   }
   await applyStatus(order._id as Types.ObjectId, { status: status as OrderStatus, trackingNo: details.awb, note }, details.location);

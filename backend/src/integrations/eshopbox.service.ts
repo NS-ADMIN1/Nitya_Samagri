@@ -10,11 +10,15 @@
 //
 // CONFIDENCE LEVELS (verify against your Eshopbox workspace docs before
 // relying on this in production):
-//   ✅ HIGH   — createOrder: confirmed via https://eshop.gitbook.io/eshopbox-developers
-//               POST https://wms.eshopbox.com/api/order, Bearer auth
-//   ✅ HIGH   — auth: confirmed to be a static Bearer API key generated in
-//               the Eshopbox workspace UI (not an OAuth refresh flow)
-//   ⚠️ MEDIUM — tracking/cancel/webhook shapes: Eshopbox is primarily
+//   ✅ DOCS   — createOrder and cancelOrder follow Eshopbox's published API
+//               (https://eshop.gitbook.io/eshopbox-developers → Order →
+//               "Create an Order" / "Cancel an Order", read 10 Dec 2026):
+//                 POST https://wms.eshopbox.com/api/order
+//                 POST https://wms.eshopbox.com/api/cancel-order
+//               Bearer auth with the static API key from the workspace UI.
+//               Neither has been run against a real workspace from this
+//               code yet — hand off and cancel ONE test order before going live.
+//   ⚠️ MEDIUM — tracking/webhook shapes: Eshopbox is primarily
 //               webhook-driven for status updates (they push to you rather
 //               than you polling), so trackByAWB/trackByOrderId here are
 //               best-effort GET requests against the order-status endpoint
@@ -31,22 +35,27 @@ import { logger } from "../utils/logger";
 import { AppError } from "../utils/AppError";
 import { env } from "../config/env";
 
-// ── Types (kept identical to the old Shiprocket types so callers don't need
-// to touch their own type imports beyond the module path) ─────────────────
+// ── Types ────────────────────────────────────────────────────────────────────
 
+/** One line of an order, as Eshopbox is told about it. All money is in rupees. */
 export interface EshopboxOrderItem {
-  name: string;
+  lineNo: number;        // 1, 2, 3 … — the same numbers are sent again if the order is cancelled
   sku: string;
-  units: number;
-  selling_price: number;
-  discount?: number;
-  tax?: number;
-  hsn?: number;
+  name: string;
+  quantity: number;
+  unitPrice: number;     // what the customer pays for one, GST included
+  discount: number;      // taken off this line (its share of the coupon)
+  lineTotal: number;     // what the customer pays for the whole line
+  productUrl: string;
+  mrp?: number;
+  taxPercentage?: number;
+  hsnCode?: string;
+  weightGrams?: number;  // left out when the catalogue has no weight — Eshopbox then uses its own product record
 }
 
 export interface CreateEshopboxOrderParams {
   orderId: string;
-  orderDate: string;
+  orderDate: Date;
   customer: {
     name: string;
     email: string;
@@ -60,12 +69,25 @@ export interface CreateEshopboxOrderParams {
   };
   items: EshopboxOrderItem[];
   paymentMethod: "Prepaid" | "COD";
-  subTotal: number;
-  length: number;
-  breadth: number;
-  height: number;
-  weight: number;
+  subtotal: number;        // the items' lineTotal added up
+  shippingCharge: number;
+  orderTotal: number;      // everything the customer pays: items + GST + shipping − discount
+  balanceDue: number;      // cash the courier must collect — 0 when the order is already paid
 }
+
+export interface CancelEshopboxOrderParams {
+  orderId: string;
+  reason: string;
+  items: Array<Pick<EshopboxOrderItem, "lineNo" | "sku" | "name" | "quantity">>;
+}
+
+/** Eshopbox's date format, in Indian time: "2026-12-10 11:42:55". */
+export function eshopboxDate(date: Date): string {
+  const ist = new Date(date.getTime() + 5.5 * 60 * 60 * 1000);
+  return ist.toISOString().slice(0, 19).replace("T", " ");
+}
+
+const REQUEST_TIMEOUT_MS = 20_000;
 
 export interface EshopboxTracking {
   awb: string;
@@ -98,14 +120,20 @@ export class EshopboxService {
       throw new AppError("Eshopbox is not configured (ESHOPBOX_API_TOKEN missing)", 500);
     }
 
-    const res = await fetch(`${this.wmsUrl}${endpoint}`, {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiToken}`,
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${this.wmsUrl}${endpoint}`, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiToken}`,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (err) {
+      throw new AppError(`Eshopbox did not answer (${err instanceof Error ? err.message : "network error"})`, 502);
+    }
 
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { message?: string };
@@ -115,55 +143,72 @@ export class EshopboxService {
     return res.json() as Promise<T>;
   }
 
-  // ── Create Order — CONFIRMED endpoint/shape ────────────────────────────────
+  // ── Create Order — POST /order, as in Eshopbox's "Create an Order" doc ──────
 
   async createOrder(params: CreateEshopboxOrderParams): Promise<{
     eshopboxOrderId: string;
     channelOrderId: string;
   }> {
+    const address = {
+      customerName: params.customer.name,
+      addressLine1: params.customer.address,
+      addressLine2: params.customer.address2 || "",
+      city: params.customer.city,
+      state: params.customer.state,
+      postalCode: params.customer.pincode,
+      countryCode: params.customer.country,
+      countryName: params.customer.country === "IN" ? "India" : params.customer.country,
+      contactPhone: params.customer.phone,
+      email: params.customer.email,
+    };
+
     const payload = {
       externalChannelID: this.externalChannelId,
       customerOrderNumber: params.orderId,
-      orderDate: params.orderDate,
+      orderDate: eshopboxDate(params.orderDate),
       isCOD: params.paymentMethod === "COD" ? "1" : "0",
       paymentType: params.paymentMethod,
       thirdPartyShipping: false, // Eshopbox arranges shipping
-      shipChargeAmount: 0,
-      subtotal: params.subTotal,
-      orderTotal: params.subTotal,
-      balanceDue: params.paymentMethod === "COD" ? params.subTotal : 0,
-      shippingAddress: {
-        customerName: params.customer.name,
-        addressLine1: params.customer.address,
-        addressLine2: params.customer.address2 || "",
-        city: params.customer.city,
-        state: params.customer.state,
-        postalCode: params.customer.pincode,
-        countryCode: params.customer.country,
-        countryName: params.customer.country === "IN" ? "India" : params.customer.country,
-        contactPhone: params.customer.phone,
-        email: params.customer.email,
-      },
-      orderItems: params.items.map((item) => ({
-        sku: item.sku,
-        itemName: item.name,
-        quantity: item.units,
-        unitPrice: item.selling_price,
-        discount: item.discount || 0,
-        taxAmount: item.tax || 0,
-        hsn: item.hsn,
+      // Item prices below already include GST, so there is no separate tax
+      // line (Eshopbox: "if order Total is inclusive of tax then pass 0.00").
+      taxAmount: 0,
+      shipChargeAmount: params.shippingCharge,
+      subtotal: params.subtotal,
+      orderTotal: params.orderTotal,
+      // What the courier collects at the door. For cash on delivery this is
+      // the full order total — items, GST and shipping, less any discount.
+      balanceDue: params.balanceDue,
+      shippingAddress: address,
+      billingAddress: address,
+      items: params.items.map((item) => ({
+        lineItemSequenceNumber: item.lineNo,
+        itemID: item.sku,
+        sellerSkuOnChannel: item.sku,
+        productName: item.name,
+        quantity: item.quantity,
+        customerPrice: item.unitPrice,
+        discount: item.discount,
+        lineItemTotal: item.lineTotal,
+        ...(item.mrp ? { mrp: item.mrp } : {}),
+        productUrl: item.productUrl,
+        productAdditionalInfo: {
+          ...(item.weightGrams ? { weight: item.weightGrams } : {}), // grams
+          ...(item.taxPercentage !== undefined ? { taxPercentage: item.taxPercentage } : {}),
+          ...(item.hsnCode ? { hsnCode: item.hsnCode } : {}),
+        },
       })),
     };
 
-    const result = await this.request<{ orderId: string; customerOrderNumber: string }>(
+    const result = await this.request<{ id?: number | string; orderId?: string; customerOrderNumber?: string }>(
       "/order",
       "POST",
       payload
     );
 
-    logger.info(`Eshopbox order created: ${result.orderId} (${params.orderId})`);
+    const eshopboxOrderId = String(result.id ?? result.orderId ?? "");
+    logger.info(`Eshopbox order created: ${eshopboxOrderId} (${params.orderId})`);
 
-    return { eshopboxOrderId: result.orderId, channelOrderId: result.customerOrderNumber };
+    return { eshopboxOrderId, channelOrderId: result.customerOrderNumber || params.orderId };
   }
 
   // ── Track by order — MEDIUM confidence, verify path in your workspace ──────
@@ -206,11 +251,31 @@ export class EshopboxService {
     );
   }
 
-  // ── Cancel — MEDIUM confidence ──────────────────────────────────────────────
+  // ── Cancel — POST /cancel-order, as in Eshopbox's "Cancel an Order" doc ─────
+  //
+  // The order is named by OUR order ID (customerOrderNumber) and every line
+  // is listed with the same number it was created with. Anything other than
+  // an explicit SUCCESS is treated as "not cancelled".
 
-  async cancelShipment(orderIds: string[]): Promise<void> {
-    await this.request("/order/cancel", "POST", { orderIds });
-    logger.info(`Eshopbox order(s) cancelled: ${orderIds.join(", ")}`);
+  async cancelOrder(params: CancelEshopboxOrderParams): Promise<void> {
+    const result = await this.request<{ status?: string; message?: string }>("/cancel-order", "POST", {
+      externalChannelID: this.externalChannelId,
+      customerOrderNumber: params.orderId,
+      reason: params.reason,
+      cancellationTime: eshopboxDate(new Date()),
+      items: params.items.map((item) => ({
+        lineItemSequenceNumber: item.lineNo,
+        itemID: item.sku,
+        quantity: item.quantity,
+        productName: item.name,
+        remark: params.reason,
+      })),
+    });
+
+    if (String(result.status || "").toUpperCase() !== "SUCCESS") {
+      throw new AppError(`Eshopbox did not cancel the order: ${result.message || result.status || "no reason given"}`, 502);
+    }
+    logger.info(`Eshopbox order cancelled: ${params.orderId}`);
   }
 
   // ── Not applicable to a managed 3PL — Eshopbox handles these internally ────
@@ -252,7 +317,8 @@ export class EshopboxService {
     logger.info(`[ESHOPBOX MOCK] ${endpoint}`);
 
     const mocks: Record<string, unknown> = {
-      "/order": { orderId: `EB${Date.now()}`, customerOrderNumber: `ORD-${Date.now()}` },
+      "/cancel-order": { status: "SUCCESS" },
+      "/order": { id: `EB${Date.now()}`, customerOrderNumber: `ORD-${Date.now()}` },
     };
 
     const key = Object.keys(mocks).find((k) => endpoint.startsWith(k));
