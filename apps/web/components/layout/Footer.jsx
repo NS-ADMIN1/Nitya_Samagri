@@ -5,15 +5,20 @@
 // Site footer. Every link points at a page that exists today; policy pages
 // (shipping, returns, privacy, terms) get added here once they are written.
 
-import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { getCategories } from "../../lib/catalog";
 import { BRAND, usesLegacyChrome } from "../../lib/theme";
 import Icon from "../ui/Icon";
 
-const FOOTER_CATEGORY_LIMIT = 5;
+// The Shop column is fixed, like the header's top menu. Categories added in
+// the admin panel show on the shop page's Category filter and the homepage,
+// never here.
+const SHOP_LINKS = [
+  { label: "Puja Samagri", href: "/category/puja-samagri" },
+  { label: "Festival Samagri", href: "/festival" },
+  { label: "All Products", href: "/shop" },
+];
 
 function FooterColumn({ title, children }) {
   return (
@@ -34,18 +39,6 @@ function FooterLink({ href, children }) {
 
 export default function Footer() {
   const pathname = usePathname();
-  const [categories, setCategories] = useState([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    getCategories().then((items) => {
-      if (!cancelled) setCategories(items);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   if (usesLegacyChrome(pathname)) return null;
 
   return (
@@ -66,13 +59,11 @@ export default function Footer() {
         </div>
 
         <FooterColumn title="Shop">
-          {categories.slice(0, FOOTER_CATEGORY_LIMIT).map((c) => (
-            <FooterLink key={c._id} href={`/category/${c.slug}`}>
-              {c.name}
+          {SHOP_LINKS.map((link) => (
+            <FooterLink key={link.href} href={link.href}>
+              {link.label}
             </FooterLink>
           ))}
-          <FooterLink href="/festival">Festival Samagri</FooterLink>
-          <FooterLink href="/shop">All Products</FooterLink>
         </FooterColumn>
 
         <FooterColumn title="Your account">

@@ -3,7 +3,7 @@
 // components/layout/Header.jsx
 //
 // The one storefront header: logo, search (with the list scanner's camera
-// button), account, cart, category nav and the mobile menu. Rendered once
+// button), account, cart, the fixed top menu and the mobile menu. Rendered once
 // from app/layout.tsx — which is also where it keeps the cart in step with
 // the login (useCartSync).
 
@@ -12,13 +12,19 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { isLoggedIn } from "../../lib/auth";
-import { getCategories } from "../../lib/catalog";
 import { useCartStore, useCartSync } from "../../lib/cartStore";
 import { BRAND, usesLegacyChrome } from "../../lib/theme";
 import Icon from "../ui/Icon";
 import AnnouncementBar from "./AnnouncementBar";
 
-const NAV_CATEGORY_LIMIT = 4;
+// The top menu is fixed to these four. Categories added in the admin panel
+// show on the shop page's Category filter and the homepage, never here.
+const NAV_LINKS = [
+  { label: "Home", href: "/" },
+  { label: "Puja Samagri", href: "/category/puja-samagri" },
+  { label: "Festival Samagri", href: "/festival" },
+  { label: "All Products", href: "/shop" },
+];
 
 function SearchForm({ className = "", onDone }) {
   const router = useRouter();
@@ -69,23 +75,12 @@ export default function Header() {
   // mount — reading during render would not match the server HTML.
   const [mounted, setMounted] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
-  const [categories, setCategories] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     setMounted(true);
     setLoggedIn(isLoggedIn());
   }, [pathname]);
-
-  useEffect(() => {
-    let cancelled = false;
-    getCategories().then((items) => {
-      if (!cancelled) setCategories(items);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // Close the mobile menu whenever the route changes.
   useEffect(() => {
@@ -97,13 +92,6 @@ export default function Header() {
   const cartCount = mounted ? items.reduce((sum, i) => sum + i.qty, 0) : 0;
   const accountHref = loggedIn ? "/account" : "/login";
   const accountLabel = loggedIn ? "Account" : "Login";
-
-  const navLinks = [
-    { label: "Home", href: "/" },
-    ...categories.slice(0, NAV_CATEGORY_LIMIT).map((c) => ({ label: c.name, href: `/category/${c.slug}` })),
-    { label: "Festival Samagri", href: "/festival" },
-    { label: "All Products", href: "/shop" },
-  ];
 
   const isActive = (href) => (href === "/" ? pathname === "/" : pathname?.startsWith(href));
 
@@ -182,7 +170,7 @@ export default function Header() {
         {/* Desktop navigation */}
         <nav aria-label="Main" className="hidden border-t border-mist md:block">
           <ul className="site-container flex flex-wrap items-center gap-x-9 text-sm font-medium">
-            {navLinks.map((link) => (
+            {NAV_LINKS.map((link) => (
               <li key={link.href}>
                 <Link
                   href={link.href}
@@ -212,10 +200,7 @@ export default function Header() {
           <nav id="mobile-menu" aria-label="Menu" className="border-t border-line bg-white md:hidden">
             <ul className="site-container flex flex-col py-2">
               {[
-                { label: "Home", href: "/" },
-                ...categories.map((c) => ({ label: c.name, href: `/category/${c.slug}` })),
-                { label: "Festival Samagri", href: "/festival" },
-                { label: "All Products", href: "/shop" },
+                ...NAV_LINKS,
                 { label: "Scan your shopping list", href: "/scan-list" },
                 { label: loggedIn ? "My Account" : "Login", href: accountHref },
               ].map((link) => (
