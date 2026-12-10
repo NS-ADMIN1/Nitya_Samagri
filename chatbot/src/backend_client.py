@@ -7,10 +7,11 @@ rules decide what each person may see — a customer can only ever get their
 own orders.
 
 Endpoints used (all existing, unchanged):
-    GET /auth/me                                   who the token belongs to
-    GET /orders?limit=N                            the customer's recent orders
-    GET /orders/:orderId                           one order (own orders only for customers)
-    GET /integrations/shipping/track/:orderId      live tracking (Eshopbox)
+    GET  /auth/me                                  who the token belongs to
+    GET  /orders?limit=N                           the customer's recent orders
+    GET  /orders/:orderId                          one order (own orders only for customers)
+    GET  /integrations/shipping/track/:orderId     live tracking (Eshopbox)
+    POST /payments/refund                          send money back (team members with "orders.manage" only)
 
 Production runs the backend as a blue/green pair. When BACKEND_ACTIVE_FILE
 is set (devops/nginx/active/api-backend.conf, mounted read-only), each call
@@ -31,6 +32,8 @@ from .config import Settings
 ORDER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{2,39}$")
 _ACTIVE_RE = re.compile(r'"([A-Za-z0-9_.-]+:\d+)"')
 _ACTIVE_CACHE_SECONDS = 15
+# A refund waits for the payment gateway, so it gets longer than a lookup.
+_REFUND_TIMEOUT_SECONDS = 30
 
 
 class BackendError(Exception):
@@ -85,26 +88,39 @@ class BackendClient:
             return base
 
     # ── calls ─────────────────────────────────────────────────────────────
-    def _get(self, path: str, token: str, params: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    def _call(
+        self,
+        method: str,
+        path: str,
+        token: str,
+        params: Optional[dict[str, Any]] = None,
+        body: Optional[dict[str, Any]] = None,
+        timeout: Optional[float] = None,
+    ) -> dict[str, Any]:
         try:
-            res = self._http.get(
+            res = self._http.request(
+                method,
                 f"{self.base_url()}{path}",
                 params=params,
+                json=body,
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-                timeout=self._timeout,
+                timeout=timeout or self._timeout,
             )
         except Exception as exc:  # network error, timeout
             raise BackendError(0, f"Backend unreachable: {exc}") from exc
 
         try:
-            body = res.json()
+            answer = res.json()
         except ValueError:
-            body = {}
-        if res.status_code >= 400 or not isinstance(body, dict) or body.get("success") is False:
-            message = body.get("message") if isinstance(body, dict) else None
+            answer = {}
+        if res.status_code >= 400 or not isinstance(answer, dict) or answer.get("success") is False:
+            message = answer.get("message") if isinstance(answer, dict) else None
             raise BackendError(res.status_code, message or f"Backend returned {res.status_code}")
-        data = body.get("data")
+        data = answer.get("data")
         return data if isinstance(data, dict) else {}
+
+    def _get(self, path: str, token: str, params: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        return self._call("GET", path, token, params=params)
 
     def me(self, token: str) -> dict[str, Any]:
         """The signed-in user: {_id, name, phone, email, role, permissions, …}."""
@@ -123,3 +139,21 @@ class BackendClient:
         if not valid_order_id(order_id):
             raise BackendError(404, "Order not found")
         return self._get(f"/integrations/shipping/track/{quote(order_id, safe='')}", token).get("tracking") or {}
+
+    def refund(self, token: str, order_id: str, amount: Optional[float] = None, reason: str = "") -> dict[str, Any]:
+        """
+        Send money back for an order through the payment gateway, as the team
+        member whose token this is — the backend refuses (403) anyone without
+        the "orders.manage" permission. `amount` is in rupees; leave it out to
+        refund everything that has not been refunded yet.
+
+        Returns {refundId, amount, totalRefunded}.
+        """
+        if not valid_order_id(order_id):
+            raise BackendError(404, "Order not found")
+        body: dict[str, Any] = {"orderId": order_id}
+        if amount is not None:
+            body["amount"] = amount
+        if reason:
+            body["reason"] = reason[:300]
+        return self._call("POST", "/payments/refund", token, body=body, timeout=max(self._timeout, _REFUND_TIMEOUT_SECONDS))

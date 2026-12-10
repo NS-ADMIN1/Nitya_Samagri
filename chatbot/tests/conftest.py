@@ -1,7 +1,8 @@
 """
 Test fakes. Nothing here talks to MongoDB, the backend, S3 or Anthropic:
 
-    FakeBackend   the backend API, with two customers and their orders
+    FakeBackend   the backend API, with two customers and their orders, and
+                  refunds that only an admin's login may send
     FakeLLM       scripted answers per agent
     FakeS3        records uploads, signs fake links
 """
@@ -39,6 +40,7 @@ ORDERS = {
     "u-asha": {
         "NS-20261101-0001": {
             "orderId": "NS-20261101-0001", "status": "delivered", "paymentStatus": "paid", "paymentMethod": "upi",
+            "razorpayPaymentId": "pay_asha_0001",
             "total": 499, "createdAt": "2026-11-01T10:00:00Z",
             "items": [{"productName": "Kapoor 100g", "qty": 2}],
             "timeline": [{"status": "delivered", "createdAt": "2026-11-04T10:00:00Z"}],
@@ -47,6 +49,12 @@ ORDERS = {
             "orderId": "NS-20261110-0002", "status": "shipped", "paymentStatus": "pending", "paymentMethod": "cod",
             "total": 299, "createdAt": "2026-11-10T10:00:00Z", "courierName": "Delhivery", "trackingNo": "AWB123",
             "items": [{"productName": "Agarbatti", "qty": 1}],
+        },
+        # Cash on delivery, delivered: paid in cash, so there is no online payment to send back.
+        "NS-20261103-0004": {
+            "orderId": "NS-20261103-0004", "status": "delivered", "paymentStatus": "paid", "paymentMethod": "cod",
+            "total": 350, "createdAt": "2026-11-03T10:00:00Z",
+            "items": [{"productName": "Diya set", "qty": 1}],
         },
     },
     "u-ravi": {
@@ -58,9 +66,16 @@ ORDERS = {
 }
 
 
+# Roles the fake backend lets send a refund (the real one checks the "orders.manage" permission).
+REFUND_ROLES = ("admin", "super_admin", "order_manager")
+
+
 class FakeBackend:
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.refunds: list[dict] = []          # every refund actually sent
+        self.refunded: dict[str, float] = {}   # order id -> rupees refunded so far
+        self.refund_error: Optional[BackendError] = None  # set to make the next refund fail
 
     def _user(self, token: str) -> dict:
         user = USERS.get(token)
@@ -76,18 +91,48 @@ class FakeBackend:
         self.calls.append("my_orders")
         return list(ORDERS.get(self._user(token)["_id"], {}).values())[:limit]
 
+    def _with_refunds(self, order: dict) -> dict:
+        """The order as the backend would show it after the refunds sent in this test."""
+        order = dict(order)
+        refunded = self.refunded.get(order["orderId"], 0)
+        if refunded:
+            order["refundAmount"] = refunded
+            order["paymentStatus"] = "refunded" if refunded >= order["total"] else "partially_refunded"
+        return order
+
     def order(self, token: str, order_id: str) -> dict:
         self.calls.append(f"order:{order_id}")
         user = self._user(token)
         if user["role"] != "customer":
             for orders in ORDERS.values():
                 if order_id in orders:
-                    return dict(orders[order_id])
+                    return self._with_refunds(orders[order_id])
             raise BackendError(404, "Order not found")
         found = ORDERS.get(user["_id"], {}).get(order_id)
         if not found:
             raise BackendError(404, "Order not found")
-        return dict(found)
+        return self._with_refunds(found)
+
+    def refund(self, token: str, order_id: str, amount: Optional[float] = None, reason: str = "") -> dict:
+        """POST /payments/refund — the same answers the real backend gives."""
+        self.calls.append(f"refund:{order_id}")
+        user = self._user(token)
+        if user["role"] not in REFUND_ROLES:
+            raise BackendError(403, "You do not have permission to do this")
+        if self.refund_error:
+            raise self.refund_error
+        order = self.order(token, order_id)
+        if not order.get("razorpayPaymentId"):
+            raise BackendError(400, "No payment found for this order")
+        left = order["total"] - order.get("refundAmount", 0)
+        if left <= 0:
+            raise BackendError(400, "Already refunded")
+        sending = left if amount is None else amount
+        if sending > left:
+            raise BackendError(400, "Refund would exceed order total.")
+        self.refunded[order_id] = order.get("refundAmount", 0) + sending
+        self.refunds.append({"orderId": order_id, "amount": sending, "reason": reason, "by": user["name"]})
+        return {"refundId": f"rfnd_{len(self.refunds)}", "amount": sending, "totalRefunded": self.refunded[order_id]}
 
     def tracking(self, token: str, order_id: str) -> dict:
         self.order(token, order_id)

@@ -13,7 +13,12 @@
 //   POST  /conversations/:id/assign                                assign to the signed-in staff member
 //   POST  /conversations/:id/solve                                 close the chat
 //   PATCH /conversations/:id            { priority }
-//   POST  /requests/:id/decision        { decision, note? }       approve / reject a return or refund request
+//   POST  /requests/:id/decision        { decision, note?, refundAmount? }
+//                                        approve / reject a return or refund request.
+//                                        Approving a REFUND request sends the money (the chat
+//                                        service calls the backend's POST /payments/refund with
+//                                        this staff member's login). Approving a RETURN does not.
+//   POST  /requests/:id/refund          { amount? }               send the refund for an approved request
 //   GET   /summary                                                 { waiting } — the sidebar count
 
 import useSWR from "swr";
@@ -68,6 +73,19 @@ export interface AdminChatMessage {
 export type RequestType = "return" | "refund";
 export type RequestStatus = "pending" | "approved" | "rejected";
 
+/**
+ * What happened to a request's money:
+ *   sent              the refund was sent back through the payment gateway
+ *   already_refunded  the order had been refunded before; nothing was sent again
+ *   by_hand           paid in cash — the team refunds by UPI / bank transfer
+ */
+export interface RequestRefund {
+  status: "sent" | "already_refunded" | "by_hand";
+  amount?: number | null; // rupees
+  by?: string | null;
+  at?: string | null;
+}
+
 /** A return or refund request the assistant raised for the team to decide. */
 export interface ChatRequest {
   id: string;
@@ -79,6 +97,7 @@ export interface ChatRequest {
   decisionNote?: string;
   createdAt: string;
   decidedAt?: string;
+  refund?: RequestRefund | null; // empty until money has been dealt with
 }
 
 export interface InboxPage {
@@ -197,9 +216,23 @@ export function setPriority(id: string, priority: ChatPriority) {
   return chatApi.patch<{ conversation: AdminChat }>(chatPath(id), { priority });
 }
 
-export function decideRequest(requestId: string, decision: "approved" | "rejected", note?: string) {
+/**
+ * Approve or reject a request. Approving a REFUND request sends the money;
+ * `refundAmount` (rupees) sends only part — leave it out to refund everything
+ * that was paid. If the refund does not go through this throws and the
+ * request stays pending.
+ */
+export function decideRequest(requestId: string, decision: "approved" | "rejected", note?: string, refundAmount?: number) {
   return chatApi.post<{ request: ChatRequest }>(`/requests/${encodeURIComponent(requestId)}/decision`, {
     decision,
     ...(note ? { note } : {}),
+    ...(refundAmount ? { refundAmount } : {}),
+  });
+}
+
+/** Send the refund for a request that is already approved (a return whose item is back). */
+export function refundRequest(requestId: string, amount?: number) {
+  return chatApi.post<{ request: ChatRequest }>(`/requests/${encodeURIComponent(requestId)}/refund`, {
+    ...(amount ? { amount } : {}),
   });
 }

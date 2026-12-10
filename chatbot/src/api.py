@@ -55,6 +55,12 @@ class PriorityBody(BaseModel):
 class DecisionBody(BaseModel):
     decision: Optional[str] = None
     note: Optional[str] = None
+    # Refund requests only: rupees to send back. Leave out to refund everything that is left.
+    refundAmount: Optional[float] = None
+
+
+class RefundBody(BaseModel):
+    amount: Optional[float] = None  # rupees; leave out to refund everything that is left
 
 
 def ok(data: Any) -> dict[str, Any]:
@@ -234,8 +240,15 @@ def create_app(
     def solve(conversation_id: str, authorization: Optional[str] = Header(None)):
         return ok(svc.solve(caller_of(authorization, None), conversation_id))
 
+    # Approving a REFUND request sends the money (backend POST /payments/refund,
+    # with the team member's own login). Approving a RETURN request does not.
     @app.post("/api/chat/admin/requests/{request_id}/decision")
     def decide(request_id: str, body: DecisionBody, authorization: Optional[str] = Header(None)):
-        return ok(svc.decide(caller_of(authorization, None), request_id, body.decision, body.note))
+        return ok(svc.decide(caller_of(authorization, None), request_id, body.decision, body.note, body.refundAmount))
+
+    # Send the refund for a request that is already approved (a return whose item is back).
+    @app.post("/api/chat/admin/requests/{request_id}/refund")
+    def refund(request_id: str, body: RefundBody, authorization: Optional[str] = Header(None)):
+        return ok(svc.refund_request(caller_of(authorization, None), request_id, body.amount))
 
     return app
