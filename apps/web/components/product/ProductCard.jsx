@@ -21,6 +21,10 @@ export default function ProductCard({ product }) {
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const href = `/product/${product.slug}`;
+  // Links on this card use prefetch={false}: a grid shows 8–12 cards, and
+  // Next.js would otherwise preload every product page in the background on
+  // each page view — about a dozen extra requests per visitor. The product
+  // page still opens normally when the card is clicked.
   const discount = discountPercent(product.mrp, product.price);
   const hasVariants = product.variants.length > 0;
 
@@ -41,7 +45,13 @@ export default function ProductCard({ product }) {
 
   return (
     <article className="card h-full transition-shadow duration-150 hover:shadow-elevated">
-      <Link href={href} className="relative block aspect-[4/3] overflow-hidden bg-mist" tabIndex={-1} aria-hidden="true">
+      <Link
+        href={href}
+        prefetch={false}
+        className="relative block aspect-[4/3] overflow-hidden bg-mist"
+        tabIndex={-1}
+        aria-hidden="true"
+      >
         {product.image ? (
           // Product photos come from arbitrary admin-supplied URLs, so a plain
           // <img> is used instead of next/image's fixed host allow-list.
@@ -60,7 +70,7 @@ export default function ProductCard({ product }) {
       <div className="flex flex-1 flex-col gap-1.5 p-4">
         {product.category && <p className="eyebrow text-[11px]">{product.category}</p>}
         <h3 className="text-[15px] font-semibold leading-snug md:text-base">
-          <Link href={href} className="hover:text-navy-hover">
+          <Link href={href} prefetch={false} className="hover:text-navy-hover">
             {product.name}
           </Link>
         </h3>
@@ -89,7 +99,7 @@ export default function ProductCard({ product }) {
           </button>
         ) : hasVariants ? (
           // Pack size has to be picked on the product page before adding.
-          <Link href={href} className="btn btn-gold mt-1.5 min-h-[44px] w-full px-3">
+          <Link href={href} prefetch={false} className="btn btn-gold mt-1.5 min-h-[44px] w-full px-3">
             Choose pack size
           </Link>
         ) : (

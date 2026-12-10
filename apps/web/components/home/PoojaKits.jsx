@@ -36,7 +36,9 @@ export default function PoojaKits({ products, href = "/shop" }) {
                   {kit.shortDesc && <p className="text-sm text-slate">{kit.shortDesc}</p>}
                   <div className="mt-auto flex items-center justify-between gap-3 pt-2">
                     <span className="text-lg font-bold">{formatPrice(kit.price)}</span>
-                    <Link href={`/product/${kit.slug}`} className="btn btn-navy min-h-[44px] px-4">
+                    {/* prefetch={false}: don't preload every kit page in the
+                        background (see ProductCard.jsx). */}
+                    <Link href={`/product/${kit.slug}`} prefetch={false} className="btn btn-navy min-h-[44px] px-4">
                       View kit
                     </Link>
                   </div>
