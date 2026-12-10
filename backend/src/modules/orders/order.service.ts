@@ -34,6 +34,7 @@ import { assertCouponUsable } from "../coupons/coupon.service";
 import { releaseOrderHolds, reserveStock } from "./order.stock";
 import { syncCommissionInBackground } from "../pandit/commission.service";
 import { removeOrderedItemsInBackground } from "../cart/cart.service";
+import { MAX_QTY_PER_LINE, mergeRepeats, unavailableMessage } from "../cart/cart.rules";
 import { stopAtWarehouse } from "../shipping/shipping.handoff";
 import { AdminOrdersQuery, CreateOrderInput, MyOrdersQuery, UpdateStatusInput } from "./order.schema";
 
@@ -104,15 +105,23 @@ export async function createOrder(userId: string, input: CreateOrderInput) {
   const address = await Address.findOne({ _id: input.addressId, userId });
   if (!address) throw new AppError("Address not found", 404);
 
-  const products = await Product.find({ _id: { $in: input.items.map((i) => i.productId) } });
-  const variantIds = input.items.map((i) => i.variantId).filter(Boolean) as string[];
+  // The same item (product + pack size) sent more than once is joined into
+  // one line first, so the per-item limit can't be passed by repeating it.
+  const items = mergeRepeats<CreateOrderInput["items"][number]>(input.items);
+
+  const products = await Product.find({ _id: { $in: items.map((i) => i.productId) } });
+  const variantIds = items.map((i) => i.variantId).filter(Boolean) as string[];
   const variants = variantIds.length ? await ProductVariant.find({ _id: { $in: variantIds } }) : [];
 
   // Prices always come from the database, never from the request.
-  const lines = input.items.map((item) => {
+  const lines = items.map((item) => {
     const product = products.find((p) => String(p._id) === item.productId);
     if (!product) throw new AppError(`Product ${item.productId} not found`, 404);
     if (product.status !== "active") throw new AppError(`${product.name} is not available for purchase`, 400);
+    if (item.qty > MAX_QTY_PER_LINE) {
+      const message = unavailableMessage("qty_limit", product.name);
+      throw new AppError(message, 400, [{ field: "qty", message }]);
+    }
 
     const gstPct = product.gstPct ?? DEFAULT_GST_PCT;
 

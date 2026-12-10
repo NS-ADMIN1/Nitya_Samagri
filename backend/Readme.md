@@ -162,8 +162,12 @@ routes need a login and only touch the cart of the person in the token.
 - Each line has a `status`: `ok`, or why it can't be bought as it is
   (`out_of_stock`, `not_enough_stock`, `not_for_sale`, `not_found`, …) with a
   `message`. Totals count only `ok` lines, worked out as checkout does.
-- Limits (`modules/cart/cart.rules.ts`): 50 of one item, 60 different items,
-  40 items per bulk request.
+- Limits (`modules/cart/cart.rules.ts`): 10 of one item (product + pack size)
+  per order, 50 different items, 40 items per bulk request. `POST /orders`
+  checks the same 10 and 50, and adds up an item sent twice before checking.
+  A cart saved when the limit was 50 is shown and saved at 10. The storefront
+  (`apps/web/lib/cartStore.ts`, `lib/scannerFlow.js`) and the list scanner
+  (`cart_scanner/src/normalize.py`, `schemas.py`) keep copies of these numbers.
 - Ordered items leave the cart when a cash-on-delivery order is placed, or
   when an online order is paid — not before, so a failed payment loses nothing.
 
