@@ -71,7 +71,8 @@ class ReadLine(BaseModel):
             number = int(float(value))
         except (TypeError, ValueError):
             return None
-        return min(number, 50) if number >= 1 else None
+        # Up to 10 of one item per order (normalize.MAX_QTY — change together).
+        return min(number, 10) if number >= 1 else None
 
     @field_validator("size", mode="before")
     @classmethod

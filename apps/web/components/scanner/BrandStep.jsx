@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useCartStore } from "../../lib/cartStore";
 import { formatPrice } from "../../lib/format";
 import {
+  MAX_QTY,
   brandState,
   chooseOption,
   choicesForSize,
@@ -95,7 +96,7 @@ function ItemSection({ item, index, open, onToggle, onUpdate, onEditSize }) {
             />
           ))}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <QuantityStepper value={item.qty} max={50} onChange={(q) => onUpdate(item.id, (i) => setQty(i, q))} label={`How many ${item.name}`} />
+            <QuantityStepper value={item.qty} max={MAX_QTY} onChange={(q) => onUpdate(item.id, (i) => setQty(i, q))} label={`How many ${item.name}`} />
             <button type="button" onClick={() => onEditSize(item.id)} className="min-h-[44px] text-[13px] font-semibold underline">
               Change size
             </button>

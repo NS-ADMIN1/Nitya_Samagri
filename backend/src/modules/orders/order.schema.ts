@@ -1,17 +1,26 @@
 // src/modules/orders/order.schema.ts
 import { z } from "zod";
 import { objectId, pageQuery } from "../../utils/validators";
+import { MAX_LINES, MAX_QTY_PER_LINE } from "../cart/cart.rules";
 
+// One order follows the cart's limits: up to 10 of one item (product + pack
+// size) and up to 50 different items. The same item sent twice is added up
+// and checked again in order.service.ts.
 export const CreateOrderSchema = z.object({
   items: z
     .array(
       z.object({
         productId: objectId(),
         variantId: objectId().optional(),
-        qty:       z.number().int().min(1),
+        qty: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_QTY_PER_LINE, `You can have up to ${MAX_QTY_PER_LINE} of one item in your order.`),
       })
     )
-    .min(1),
+    .min(1)
+    .max(MAX_LINES, `An order can have up to ${MAX_LINES} different items.`),
   addressId:     objectId(),
   deliveryDate:  z.string().datetime().optional(),
   deliverySlot:  z.string().optional(),

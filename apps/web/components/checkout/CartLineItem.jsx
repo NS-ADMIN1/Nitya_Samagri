@@ -8,7 +8,7 @@
 // Quantity changes are checked by the server; a refusal is shown on the row.
 
 import { useState } from "react";
-import { useCartStore } from "../../lib/cartStore";
+import { MAX_QTY_PER_ITEM, QTY_LIMIT_MESSAGE, useCartStore } from "../../lib/cartStore";
 import { formatPrice } from "../../lib/format";
 import Icon from "../ui/Icon";
 import PhotoPlaceholder from "../ui/PhotoPlaceholder";
@@ -22,7 +22,9 @@ export default function CartLineItem({ item, editable = true }) {
 
   const hasIssue = item.status && item.status !== "ok";
   const gone = item.status === "not_found" || item.status === "not_for_sale";
-  const maxQty = item.stock > 0 ? Math.min(item.stock, 50) : 50;
+  // Up to 10 of one item per order (lib/cartStore.ts), and never more than is in stock.
+  const maxQty = item.stock > 0 ? Math.min(item.stock, MAX_QTY_PER_ITEM) : MAX_QTY_PER_ITEM;
+  const atLimit = editable && !gone && !hasIssue && item.qty >= MAX_QTY_PER_ITEM;
 
   const run = async (change) => {
     setBusy(true);
@@ -62,6 +64,7 @@ export default function CartLineItem({ item, editable = true }) {
             Price changed from {formatPrice(item.priceChanged.from)} to {formatPrice(item.priceChanged.to)} since you added it.
           </p>
         )}
+        {atLimit && !error && <p className="text-[13px] text-slate">{QTY_LIMIT_MESSAGE}</p>}
         {error && (
           <p role="alert" className="text-[13px] font-semibold text-danger">
             {error}

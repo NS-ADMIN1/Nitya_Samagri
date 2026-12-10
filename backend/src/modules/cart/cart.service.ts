@@ -23,6 +23,7 @@ import {
   MAX_LINES,
   Sellable,
   Unavailable,
+  capQty,
   cartTotals,
   checkLine,
   discountPercent,
@@ -142,7 +143,10 @@ async function viewCart(cart: { items: StoredLine[]; updatedAt?: Date } | null) 
   const items = stored.map((line) => {
     const ref = refOf(line);
     const { sellable, info } = describe(ref);
-    const check  = checkLine(sellable, line.qty);
+    // A line saved before the per-item limit was lowered may hold more; it is
+    // shown (and bought) at the limit, and saved that way on the next change.
+    const qty    = capQty(line.qty);
+    const check  = checkLine(sellable, qty);
     const status: LineStatus = check.ok ? "ok" : check.reason;
     const priced = Boolean(info) && status !== "not_found";
 
@@ -150,10 +154,10 @@ async function viewCart(cart: { items: StoredLine[]; updatedAt?: Date } | null) 
       id:           String(line._id),
       productId:    ref.productId,
       variantId:    ref.variantId,
-      qty:          line.qty,
+      qty,
       status,
       message:      check.ok ? null : unavailableMessage(check.reason, info?.name ?? "This product", check.available),
-      available:    check.ok ? line.qty : check.available, // the most that can be bought right now
+      available:    check.ok ? qty : check.available, // the most that can be bought right now
       name:         info?.productName ?? null,
       variantLabel: info?.variantLabel ?? null,
       brand:        info?.brand ?? null,
@@ -164,7 +168,7 @@ async function viewCart(cart: { items: StoredLine[]; updatedAt?: Date } | null) 
       discountPct:  priced ? discountPercent(info!.mrp, info!.price) : 0,
       gstPct:       info?.gstPct ?? DEFAULT_GST_PCT,
       stock:        sellable.stock,
-      lineTotal:    priced ? info!.price * line.qty : 0,
+      lineTotal:    priced ? info!.price * qty : 0,
       priceChanged: priced ? priceChange(line.addedPrice, info!.price) : null,
       addedAt:      line.addedAt ?? null,
     };
@@ -182,6 +186,16 @@ async function viewCart(cart: { items: StoredLine[]; updatedAt?: Date } | null) 
 // ── Saving safely ─────────────────────────────────────────────────────────────
 
 /**
+ * Lines saved before the per-item limit was lowered (it was 50) are cut back
+ * to the limit, so the cart model's own check (max 10) never refuses a save.
+ */
+function capStoredLines(cart: CartDoc): void {
+  for (const line of cart.items) {
+    if (line.qty > capQty(line.qty)) line.qty = capQty(line.qty);
+  }
+}
+
+/**
  * Load the customer's cart (or start one), apply `change` and save. If the
  * same cart was saved elsewhere meanwhile (another tab), the save is refused
  * on the out-of-date copy and the change is made again on a fresh one.
@@ -195,6 +209,7 @@ async function changeCart<T>(userId: string, change: (cart: CartDoc) => T, creat
       cart = new Cart({ userId, items: [] });
     }
 
+    capStoredLines(cart);
     const result = change(cart);
     try {
       await cart.save();

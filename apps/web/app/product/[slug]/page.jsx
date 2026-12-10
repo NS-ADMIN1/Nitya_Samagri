@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { apiFetch } from "../../../lib/auth";
-import { useCartStore } from "../../../lib/cartStore";
+import { MAX_QTY_PER_ITEM, useCartStore } from "../../../lib/cartStore";
 import { discountPercent, formatPrice } from "../../../lib/format";
 import { normalizeProduct } from "../../../lib/normalize";
 import Accordion, { AccordionItem } from "../../../components/ui/Accordion";
@@ -275,7 +275,8 @@ export default function ProductPage() {
           <PackSizePicker variants={product.variants} selectedId={variant?.id} onSelect={selectVariant} />
 
           <div className="flex flex-wrap items-stretch gap-3">
-            <QuantityStepper value={qty} onChange={setQty} max={Math.max(1, stock)} />
+            {/* Up to 10 of one item per order, and never more than is in stock. */}
+            <QuantityStepper value={qty} onChange={setQty} max={Math.max(1, Math.min(stock, MAX_QTY_PER_ITEM))} />
             <button
               type="button"
               disabled={!inStock || adding}

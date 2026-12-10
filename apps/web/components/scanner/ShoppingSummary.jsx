@@ -7,7 +7,7 @@
 // found, skipped, no stock) stay below as reminders.
 
 import { formatPrice } from "../../lib/format";
-import { chosenChoice, estimate, itemTotal, notReadyItems, readyItems, setQty, sizeLabel } from "../../lib/scannerFlow";
+import { MAX_QTY, chosenChoice, estimate, itemTotal, notReadyItems, readyItems, setQty, sizeLabel } from "../../lib/scannerFlow";
 import Icon from "../ui/Icon";
 import PhotoPlaceholder from "../ui/PhotoPlaceholder";
 import QuantityStepper from "../ui/QuantityStepper";
@@ -59,7 +59,7 @@ function Row({ item, onUpdate, onEditBrand }) {
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 pl-[34px]">
-        <QuantityStepper value={item.qty} max={50} onChange={(q) => onUpdate(item.id, (i) => ({ ...setQty(i, q), inCart: false }))} label={`How many ${item.name}`} />
+        <QuantityStepper value={item.qty} max={MAX_QTY} onChange={(q) => onUpdate(item.id, (i) => ({ ...setQty(i, q), inCart: false }))} label={`How many ${item.name}`} />
         <div className="flex gap-4">
           <button type="button" onClick={() => onEditBrand(item.id)} className="min-h-[40px] text-[13px] font-semibold underline">
             Edit

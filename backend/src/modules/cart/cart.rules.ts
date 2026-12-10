@@ -9,9 +9,19 @@
 // tell them it has changed.
 import { orderTotals, PricedLine } from "../orders/order.rules";
 
-export const MAX_QTY_PER_LINE = 50; // of one product + pack size
-export const MAX_LINES        = 60; // different products + pack sizes in one cart
+// Shop rules: a customer may buy up to 10 of one item (one product in one
+// pack size) in a single order, and a cart holds up to 50 different items.
+// Orders are checked against the same two numbers (orders/order.schema.ts).
+// The storefront (apps/web/lib/cartStore.ts) and the list scanner
+// (cart_scanner/src/normalize.py) keep copies — change them together.
+export const MAX_QTY_PER_LINE = 10; // of one product + pack size
+export const MAX_LINES        = 50; // different products + pack sizes in one cart
 export const MAX_BULK_ITEMS   = 40; // items in one "add selected" / "add all" request
+
+/** A quantity cut down to the most one cart line (and one order line) may hold. */
+export function capQty(qty: number): number {
+  return Math.min(qty, MAX_QTY_PER_LINE);
+}
 
 /** Why a product or pack size cannot be in the cart (or bought) right now. */
 export type Unavailable =
@@ -65,7 +75,7 @@ export function unavailableMessage(reason: Unavailable, name: string, available 
     case "not_for_sale": return `${name} is not available right now.`;
     case "choose_size":  return `Please choose a pack size for ${name}.`;
     case "out_of_stock": return `${name} is out of stock.`;
-    case "qty_limit":    return `You can have up to ${MAX_QTY_PER_LINE} of one item in your cart.`;
+    case "qty_limit":    return `You can have up to ${MAX_QTY_PER_LINE} of one item in your order.`;
     case "cart_full":    return `Your cart can hold up to ${MAX_LINES} different items.`;
     case "not_enough_stock":
       return inCart > 0

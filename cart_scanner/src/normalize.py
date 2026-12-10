@@ -39,7 +39,12 @@ _HEADING_RE = re.compile(
     re.I,
 )
 
-MAX_QTY = 50
+# A count written on the list ("Kapoor 20") is read up to MAX_READ_QTY, then
+# cut to MAX_QTY: a customer may buy up to 10 of one item in one order (the
+# backend's MAX_QTY_PER_LINE in backend/src/modules/cart/cart.rules.ts and
+# the storefront's MAX_QTY in apps/web/lib/scannerFlow.js — change together).
+MAX_READ_QTY = 50
+MAX_QTY = 10
 MAX_LINES = 100
 
 
@@ -142,8 +147,10 @@ def parse_line(line: str) -> ParsedLine:
             qty = int(match.group(1))
             text = text[: match.start()]
 
-    if qty is not None and not 1 <= qty <= MAX_QTY:
+    if qty is not None and not 1 <= qty <= MAX_READ_QTY:
         qty = None
+    elif qty is not None:
+        qty = min(qty, MAX_QTY)
     return ParsedLine(name=clean_name(text), qty=qty, size=size)
 
 

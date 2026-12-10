@@ -21,6 +21,14 @@ import { persist } from "zustand/middleware";
 import { getStoredUser, isLoggedIn } from "./auth";
 import * as api from "./cartApi";
 
+// Shop limits — the same numbers as the backend (backend/src/modules/cart/
+// cart.rules.ts), which is what really enforces them for signed-in customers
+// and at checkout. Change them together.
+export const MAX_QTY_PER_ITEM = 10; // of one product + pack size, in one order
+export const MAX_CART_ITEMS = 50; // different products + pack sizes in one cart
+export const QTY_LIMIT_MESSAGE = `You can have up to ${MAX_QTY_PER_ITEM} of one item in your order.`;
+export const CART_FULL_MESSAGE = `Your cart can hold up to ${MAX_CART_ITEMS} different items.`;
+
 export type CartItem = {
   productId: string;
   variantId?: string;
@@ -98,19 +106,33 @@ export function fromServer(cart: api.ServerCart): CartItem[] {
 const toInput = (item: CartItem): api.CartItemInput => ({
   productId: item.productId,
   variantId: item.variantId || null,
-  qty: item.qty,
+  qty: Math.min(item.qty, MAX_QTY_PER_ITEM),
 });
+
+/** A browser cart saved before the limits existed may hold more than 10 of an item; cut it back. */
+const capGuestItems = (items: CartItem[]): CartItem[] =>
+  items.map((i) => (i.qty > MAX_QTY_PER_ITEM ? { ...i, qty: MAX_QTY_PER_ITEM } : i));
 
 function signedInUser(): string | null {
   if (!isLoggedIn()) return null;
   return getStoredUser()?.id || "signed-in";
 }
 
-function addLocally(items: CartItem[], item: Omit<CartItem, "qty">, qty: number): CartItem[] {
+/** Add to the browser cart, or say why not — the same limits the server cart has. */
+function addLocally(
+  items: CartItem[],
+  item: Omit<CartItem, "qty">,
+  qty: number
+): { ok: true; items: CartItem[] } | { ok: false; message: string } {
   const key = cartKey(item.productId, item.variantId);
   const existing = items.find((i) => cartKey(i.productId, i.variantId) === key);
-  if (existing) return items.map((i) => (cartKey(i.productId, i.variantId) === key ? { ...i, qty: i.qty + qty } : i));
-  return [...items, { ...item, qty }];
+  if (existing) {
+    if (existing.qty + qty > MAX_QTY_PER_ITEM) return { ok: false, message: QTY_LIMIT_MESSAGE };
+    return { ok: true, items: items.map((i) => (cartKey(i.productId, i.variantId) === key ? { ...i, qty: i.qty + qty } : i)) };
+  }
+  if (items.length >= MAX_CART_ITEMS) return { ok: false, message: CART_FULL_MESSAGE };
+  if (qty > MAX_QTY_PER_ITEM) return { ok: false, message: QTY_LIMIT_MESSAGE };
+  return { ok: true, items: [...items, { ...item, qty }] };
 }
 
 let syncing: Promise<void> | null = null;
@@ -161,10 +183,9 @@ export const useCartStore = create<CartState>()(
             showServer(res.data.cart);
             return { ok: true };
           }
-          set((s) => {
-            const guestItems = addLocally(s.guestItems, item, qty);
-            return { guestItems, items: s.source === "browser" ? guestItems : s.items };
-          });
+          const added = addLocally(get().guestItems, item, qty);
+          if (!added.ok) return added;
+          set((s) => ({ guestItems: added.items, items: s.source === "browser" ? added.items : s.items }));
           return { ok: true };
         },
 
@@ -205,6 +226,7 @@ export const useCartStore = create<CartState>()(
 
         setQty: async (productId, variantId, qty) => {
           if (qty <= 0) return get().removeItem(productId, variantId);
+          if (qty > MAX_QTY_PER_ITEM) return { ok: false, message: QTY_LIMIT_MESSAGE };
           if (onServer()) {
             const line = lineFor(productId, variantId);
             if (!line?.lineId) return { ok: false, message: "This item is no longer in your cart." };
@@ -244,17 +266,20 @@ export const useCartStore = create<CartState>()(
 
           syncing = (async () => {
             const guest = get().guestItems;
-            const res = guest.length ? await api.mergeIntoServerCart(guest.map(toInput)) : await api.getServerCart();
+            // The server takes up to MAX_CART_ITEMS lines in one merge; a browser
+            // cart saved before that limit may hold more, and the rest can't fit.
+            const sent = guest.slice(0, MAX_CART_ITEMS);
+            const res = sent.length ? await api.mergeIntoServerCart(sent.map(toInput)) : await api.getServerCart();
             lastSyncedAt = Date.now();
 
             if (res.ok) {
-              const notAdded = (res.data as { notAdded?: number }).notAdded ?? 0;
+              const notAdded = ((res.data as { notAdded?: number }).notAdded ?? 0) + (guest.length - sent.length);
               set({
                 guestItems: [],
                 syncedFor: userId,
                 notice:
                   notAdded > 0
-                    ? `${notAdded} item${notAdded === 1 ? "" : "s"} from before you logged in couldn't be added — out of stock or no longer sold.`
+                    ? `${notAdded} item${notAdded === 1 ? "" : "s"} from before you logged in couldn't be added — out of stock, no longer sold, or over the cart limit.`
                     : get().notice,
               });
               showServer(res.data.cart);
@@ -284,7 +309,7 @@ export const useCartStore = create<CartState>()(
         return { guestItems: version < 1 ? old.items || [] : old.guestItems || [] };
       },
       merge: (saved, current) => {
-        const guestItems = ((saved as Partial<CartState>)?.guestItems || []) as CartItem[];
+        const guestItems = capGuestItems(((saved as Partial<CartState>)?.guestItems || []) as CartItem[]);
         return { ...current, guestItems, items: current.source === "browser" ? guestItems : current.items };
       },
     }

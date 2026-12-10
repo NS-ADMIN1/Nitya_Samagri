@@ -21,7 +21,10 @@
 //
 // Only sizes and brands that exist in match are ever offered or chosen.
 
-export const MAX_QTY = 50;
+// Up to 10 of one item per order — the same as MAX_QTY_PER_ITEM in
+// lib/cartStore.ts (kept as a plain number here so this file stays free of
+// React and the store). Change them together.
+export const MAX_QTY = 10;
 export const ONE_SIZE = "standard"; // the size key of a product sold without pack sizes
 
 export const optionKey = (productId, variantId) => `${productId}:${variantId || ""}`;
