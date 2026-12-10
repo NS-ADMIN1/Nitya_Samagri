@@ -138,6 +138,17 @@ OTP only, no passwords — the same model as the storefront and the admin panel:
 - **Mobile:** Firebase sends the SMS; its ID token goes to `POST /auth/pandit/otp/verify`.
 - **Email:** `POST /auth/pandit/email-code/send`, then `POST /auth/pandit/email-code/verify`.
 
+When Firebase refuses to send the SMS (here and on `/register`), the card
+says why — wrong number, too many tries, no internet, or our set-up — using
+`otpSendErrorText` in `lib/firebase.ts` and the wording in `OTP_SEND_TEXT`
+(`lib/i18n.ts`). Set-up and unknown problems end with Firebase's short code,
+e.g. `(unauthorized-domain)`, and the full code is logged to the browser
+console as `[pandit-otp]`. The usual set-up codes: `unauthorized-domain` →
+add `panditji.nityasamagri.in` under Firebase → Authentication → Settings →
+Authorized domains; `operation-not-allowed` → Phone sign-in is off or India
+is blocked by the SMS region policy; `billing-not-enabled` → SMS needs the
+Blaze plan.
+
 Only accounts the Super Admin has created and approved (role `pandit`) may
 sign in, and email sign-in works for the Pandit's verified email only.
 These routes never create an account. A number that sent the registration

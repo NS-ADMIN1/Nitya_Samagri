@@ -22,7 +22,7 @@ import Notice from "../ui/Notice";
 import ApplicationStatus from "../register/ApplicationStatus";
 import { LOGIN_TEXT, getSavedLang, saveLang, type Lang } from "../../lib/i18n";
 import { SignInError, isEmail, sendPanditEmailCode, toIndianPhone, verifyPanditEmailCode, verifyPanditPhoneOtp } from "../../lib/panditAuth";
-import { isFirebaseConfigured, sendFirebaseOtp, signOutFirebase } from "../../lib/firebase";
+import { isFirebaseConfigured, otpSendErrorText, sendFirebaseOtp, signOutFirebase } from "../../lib/firebase";
 import { REGISTER_TEXT } from "../../lib/registerText";
 
 type Method = "phone" | "email";
@@ -117,8 +117,10 @@ export default function OtpLoginForm() {
       setCode("");
       setResendIn(RESEND_WAIT_SECONDS);
       if (isResend) setInfo(t.resent);
-    } catch {
-      setError("We couldn't send the OTP. Please check the number and try again.");
+    } catch (err) {
+      // Same reasons and wording as registration (lib/i18n.ts, OTP_SEND_TEXT),
+      // in the chosen language.
+      setError(otpSendErrorText(err, t.otpSend));
     } finally {
       setLoading(false);
     }

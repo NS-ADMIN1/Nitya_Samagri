@@ -78,8 +78,69 @@ export async function sendFirebaseOtp(phoneE164: string, containerId: string): P
     return await signInWithPhoneNumber(getFirebaseAuth(), phoneE164, getRecaptchaVerifier(containerId));
   } catch (err) {
     resetRecaptcha();
+    // Kept in production builds (next.config.ts keeps console.error), so the
+    // real reason is in the browser console when a Pandit reports a problem.
+    console.error("[pandit-otp] Firebase could not send the OTP:", firebaseErrorCode(err) || err);
     throw err;
   }
+}
+
+/**
+ * Why the OTP SMS was not sent, grouped for the message the Pandit sees
+ * (wording in lib/i18n.ts, OTP_SEND_TEXT):
+ *   number  — Firebase says the number is not valid
+ *   tooMany — too many tries from this number or browser; wait and retry
+ *   network — the browser could not reach Firebase
+ *   setup   — our Firebase / domain set-up refused it; the Pandit can't fix it
+ *   other   — anything else
+ */
+export type OtpSendProblem = "number" | "tooMany" | "network" | "setup" | "other";
+
+const OTP_SEND_PROBLEMS: Record<string, OtpSendProblem> = {
+  "auth/invalid-phone-number": "number",
+  "auth/missing-phone-number": "number",
+  "auth/too-many-requests": "tooMany",
+  "auth/quota-exceeded": "tooMany",
+  "auth/network-request-failed": "network",
+  // Set-up problems, fixed in the Firebase console or our config:
+  //   unauthorized-domain — panditji.nityasamagri.in is not under
+  //     Authentication → Settings → Authorized domains
+  //   operation-not-allowed — Phone sign-in is off, or India is not allowed
+  //     under SMS region policy
+  //   billing-not-enabled — phone SMS needs the Blaze (pay-as-you-go) plan
+  "auth/unauthorized-domain": "setup",
+  "auth/operation-not-allowed": "setup",
+  "auth/billing-not-enabled": "setup",
+  "auth/invalid-api-key": "setup",
+  "auth/app-not-authorized": "setup",
+  "auth/invalid-app-credential": "setup",
+  "auth/missing-app-credential": "setup",
+  "auth/captcha-check-failed": "setup",
+  "auth/admin-restricted-operation": "setup",
+};
+
+/** Firebase's error code, e.g. "auth/unauthorized-domain" ("" when there is none). */
+export function firebaseErrorCode(err: unknown): string {
+  if (typeof err === "object" && err !== null && "code" in err) {
+    const { code } = err as { code: unknown };
+    if (typeof code === "string") return code;
+  }
+  return "";
+}
+
+/**
+ * The message to show when sendFirebaseOtp fails, from `text` (the screen's
+ * OTP_SEND_TEXT for its language). Set-up and unknown problems end with the
+ * short Firebase code, e.g. "(unauthorized-domain)", so a screenshot from a
+ * Pandit is enough for the team to see what went wrong.
+ */
+export function otpSendErrorText(err: unknown, text: Record<OtpSendProblem, string>): string {
+  const code = firebaseErrorCode(err);
+  const problem = OTP_SEND_PROBLEMS[code] ?? "other";
+  const shortCode = code.replace(/^auth\//, "");
+  return (problem === "setup" || problem === "other") && shortCode
+    ? `${text[problem]} (${shortCode})`
+    : text[problem];
 }
 
 /**

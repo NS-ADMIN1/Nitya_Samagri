@@ -16,7 +16,7 @@ import Button from "../ui/Button";
 import { Field, Input } from "../ui/Field";
 import Icon from "../ui/Icon";
 import Notice from "../ui/Notice";
-import { isFirebaseConfigured, sendFirebaseOtp, signOutFirebase } from "../../lib/firebase";
+import { isFirebaseConfigured, otpSendErrorText, sendFirebaseOtp, signOutFirebase } from "../../lib/firebase";
 import { toIndianPhone } from "../../lib/panditAuth";
 import { checkNumber, type NumberCheck } from "../../lib/register";
 import type { RegisterText } from "../../lib/registerText";
@@ -66,8 +66,10 @@ export default function VerifyMobileStep({ t, notice, onVerified, onStatus }: Ve
       setCode("");
       setResendIn(RESEND_WAIT_SECONDS);
       if (isResend) setInfo(t.resent);
-    } catch {
-      setError(t.errSend);
+    } catch (err) {
+      // Say why (bad number, too many tries, no internet, our set-up), not one
+      // message for everything; set-up problems also show Firebase's code.
+      setError(otpSendErrorText(err, t.otpSend));
     } finally {
       setLoading(false);
     }

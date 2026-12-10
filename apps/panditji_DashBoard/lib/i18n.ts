@@ -4,7 +4,31 @@
 // the language they are most comfortable with. The choice is remembered on
 // this device. The rest of the portal is in English for now.
 
+import type { OtpSendProblem } from "./firebase";
+
 export type Lang = "en" | "hi";
+
+/**
+ * Why the OTP SMS could not be sent (lib/firebase.ts, otpSendErrorText).
+ * Shared by the sign-in screen (LOGIN_TEXT.otpSend) and registration
+ * (REGISTER_TEXT.otpSend in lib/registerText.ts), so both say the same thing.
+ */
+export const OTP_SEND_TEXT: Record<Lang, Record<OtpSendProblem, string>> = {
+  en: {
+    number: "That mobile number doesn't look right. Please check it and try again.",
+    tooMany: "Too many OTP requests. Please wait a few minutes and try again.",
+    network: "No internet connection. Please check it and try again.",
+    setup: "Mobile verification isn't working right now. Please try again later or contact us.",
+    other: "We couldn't send the OTP. Please try again.",
+  },
+  hi: {
+    number: "यह मोबाइल नंबर सही नहीं लग रहा। कृपया जाँचें और दोबारा कोशिश करें।",
+    tooMany: "बहुत ज़्यादा बार OTP माँगा गया है। कृपया कुछ मिनट रुककर दोबारा कोशिश करें।",
+    network: "इंटरनेट कनेक्शन नहीं है। कृपया जाँचें और दोबारा कोशिश करें।",
+    setup: "मोबाइल सत्यापन अभी काम नहीं कर रहा है। कृपया बाद में कोशिश करें या हमसे संपर्क करें।",
+    other: "OTP नहीं भेजा जा सका। कृपया दोबारा कोशिश करें।",
+  },
+};
 
 const LANG_KEY = "nitya_pandit_lang";
 
@@ -52,6 +76,7 @@ const en = {
   errEmail: "Enter a valid email address.",
   errOtp: "Enter the 6-digit code.",
   errSetup: "Mobile sign-in is not set up yet. Please use your email.",
+  otpSend: OTP_SEND_TEXT.en,
   checking: "Checking your sign-in…",
 };
 
@@ -84,6 +109,7 @@ const hi: LoginText = {
   errEmail: "कृपया सही ईमेल पता दर्ज करें।",
   errOtp: "कृपया 6 अंकों का कोड दर्ज करें।",
   errSetup: "मोबाइल से साइन इन अभी उपलब्ध नहीं है। कृपया ईमेल का उपयोग करें।",
+  otpSend: OTP_SEND_TEXT.hi,
   checking: "आपका साइन इन जाँचा जा रहा है…",
 };
 

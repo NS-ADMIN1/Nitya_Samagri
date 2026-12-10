@@ -5,7 +5,7 @@
 // so a Pandit who chose Hindi there sees Hindi here too.
 // Messages from the server (e.g. "email already used") stay in English.
 
-import type { Lang } from "./i18n";
+import { OTP_SEND_TEXT, type Lang } from "./i18n";
 
 const en = {
   portal: "Pandit Partner Portal",
@@ -49,6 +49,7 @@ const en = {
   errOtp: "Enter the 6-digit code.",
   errSetup: "Mobile verification is not set up yet. Please try again later or contact us.",
   errSend: "We couldn't send the OTP. Please check the number and try again.",
+  otpSend: OTP_SEND_TEXT.en,
   errWrongOtp: "That OTP is incorrect or has expired. Please try again.",
   errVerifyAgain: "Please verify your mobile number again to send the form. Your answers are kept.",
 
@@ -205,6 +206,7 @@ const hi: RegisterText = {
   errOtp: "कृपया 6 अंकों का कोड दर्ज करें।",
   errSetup: "मोबाइल सत्यापन अभी उपलब्ध नहीं है। कृपया बाद में कोशिश करें या हमसे संपर्क करें।",
   errSend: "OTP नहीं भेजा जा सका। कृपया नंबर जाँचें और दोबारा कोशिश करें।",
+  otpSend: OTP_SEND_TEXT.hi,
   errWrongOtp: "OTP गलत है या उसका समय खत्म हो गया है। कृपया दोबारा कोशिश करें।",
   errVerifyAgain: "फ़ॉर्म भेजने के लिए कृपया अपना मोबाइल नंबर दोबारा सत्यापित करें। आपके जवाब सुरक्षित हैं।",
 
