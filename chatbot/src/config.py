@@ -56,7 +56,7 @@ class Settings:
     # AI provider. With no key the service still runs, but every chat goes
     # straight to the team instead of the assistant.
     ai_api_key: str = ""
-    anthropic_model: str = "claude-sonnet-4-6"
+    anthropic_model: str = "claude-haiku-5-5"
 
     # Database — the same MongoDB as the backend; this service only uses its
     # own chat_* collections.
