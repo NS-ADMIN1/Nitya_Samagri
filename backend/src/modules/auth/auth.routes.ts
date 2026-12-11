@@ -53,5 +53,10 @@ router.post("/logout",     authenticate, authController.logout);
 
 router.get("/me",   authenticate, authController.me);
 router.patch("/me", authenticate, validate(UpdateProfileSchema), authController.updateMe);
+// A customer changes (or confirms) their email: a code goes to the new
+// address, and only the right code makes it the account's email. Saving a
+// profile (PATCH /me) can never replace a confirmed email.
+router.post("/me/email/code",   authenticate, validate(EmailOtpSendSchema), authController.sendMyEmailCode);
+router.post("/me/email/verify", authenticate, validate(EmailOtpVerifySchema), authController.verifyMyEmail);
 
 export default router;

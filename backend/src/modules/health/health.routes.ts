@@ -7,30 +7,57 @@
 // can't hang or crash the whole response.
 //
 // GET /api/v1/system/health          → summary, 200 if all healthy, 503 if any critical check fails
-// GET /api/v1/system/health?verbose=1 → adds latency + raw error per check
+// GET /api/v1/system/health?verbose=1 → adds latency + the reason of each failure
 //
-// This route is intentionally NOT behind auth — it's meant to be hit by
-// external monitors (GitHub Actions cron, UptimeRobot, etc.) as well as
-// internally. It never returns secret values, only pass/fail + latency.
+// This page is NOT public. It logs in to Firebase and Razorpay with the
+// store's own keys and says which service is down, so only these may see it:
+//   1. a request made on the API's own machine/container (how the manual
+//      GitHub tools ask: `docker exec <api> node -e 'fetch("http://localhost:4000/…")'`)
+//   2. staff signed in to the admin panel who hold "settings.manage"
+//      (the super admin always does)
+//   3. a monitor that sends the secret from HEALTH_CHECK_TOKEN in the
+//      X-Health-Token header (off until that variable is set)
+// Everyone else gets 401 and nothing is checked. Uptime monitors that only
+// need "is the API up?" should use the public GET /health instead.
+//
+// The two outside calls (Firebase, Razorpay) are made at most once every
+// 30 seconds however often the page is opened; MongoDB and Redis are asked
+// every time. It never returns secret values.
 
 import { Router, Request, Response } from "express";
+import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import Razorpay from "razorpay";
 import { redis } from "../../config/redis";
 import { NOT_A_REPLICA_SET, supportsTransactions } from "../../config/database";
 import { env } from "../../config/env";
 import { firebaseAdmin } from "../../config/firebase";
+import { effectivePermissions } from "../../config/permissions";
+import { User } from "../../database/models/User";
+import { asyncHandler } from "../../middlewares/async.middleware";
+import { AppError } from "../../utils/AppError";
 import { logger } from "../../utils/logger";
+import {
+  CheckResult,
+  MIN_TOKEN_LENGTH,
+  failureReason,
+  isLocalRequest,
+  overallStatus,
+  remembered,
+  tokenMatches,
+  tokenUsable,
+} from "./health.rules";
 
 const router = Router();
 
-type CheckResult = {
-  name: string;
-  status: "ok" | "fail" | "skipped";
-  critical: boolean; // if true, a failure here drags overall status to "degraded"/503
-  latencyMs?: number;
-  message?: string;
-};
+const HEALTH_PERMISSION = "settings.manage";
+const OUTSIDE_CHECK_TTL_MS = 30_000;
+
+if (env.HEALTH_CHECK_TOKEN && !tokenUsable(env.HEALTH_CHECK_TOKEN)) {
+  logger.warn(
+    `HEALTH_CHECK_TOKEN is shorter than ${MIN_TOKEN_LENGTH} characters, so it is ignored: monitors cannot read /api/v1/system/health with it.`
+  );
+}
 
 async function timed<T>(fn: () => Promise<T>): Promise<{ ms: number; value: T }> {
   const start = Date.now();
@@ -48,6 +75,13 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
+const failed = (name: string, critical: boolean, err: unknown): CheckResult => ({
+  name,
+  status: "fail",
+  critical,
+  message: failureReason(err),
+});
+
 async function checkMongo(): Promise<CheckResult> {
   try {
     const { ms } = await timed(async () => {
@@ -60,7 +94,7 @@ async function checkMongo(): Promise<CheckResult> {
     });
     return { name: "mongodb", status: "ok", critical: true, latencyMs: ms };
   } catch (err) {
-    return { name: "mongodb", status: "fail", critical: true, message: (err as Error).message };
+    return failed("mongodb", true, err);
   }
 }
 
@@ -69,11 +103,12 @@ async function checkRedis(): Promise<CheckResult> {
     const { ms } = await timed(() => withTimeout(redis.ping(), 3000));
     return { name: "redis", status: "ok", critical: false, latencyMs: ms };
   } catch (err) {
-    return { name: "redis", status: "fail", critical: false, message: (err as Error).message };
+    return failed("redis", false, err);
   }
 }
 
 async function checkFirebase(): Promise<CheckResult> {
+  const checkedAt = new Date().toISOString();
   try {
     const { ms } = await timed(async () => {
       // listUsers(1) is a real authenticated call to the Firebase Admin
@@ -81,16 +116,17 @@ async function checkFirebase(): Promise<CheckResult> {
       // project ID actually work (not just that they're present).
       await withTimeout(firebaseAdmin.auth().listUsers(1), 5000);
     });
-    return { name: "firebase", status: "ok", critical: true, latencyMs: ms };
+    return { name: "firebase", status: "ok", critical: true, latencyMs: ms, checkedAt };
   } catch (err) {
-    return { name: "firebase", status: "fail", critical: true, message: (err as Error).message };
+    return { ...failed("firebase", true, err), checkedAt };
   }
 }
 
 async function checkRazorpay(): Promise<CheckResult> {
+  const checkedAt = new Date().toISOString();
   try {
     if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) {
-      return { name: "razorpay", status: "fail", critical: true, message: "RAZORPAY_KEY_ID/SECRET not set" };
+      return { ...failed("razorpay", true, "RAZORPAY_KEY_ID/SECRET not set"), checkedAt };
     }
     const client = new Razorpay({ key_id: env.RAZORPAY_KEY_ID, key_secret: env.RAZORPAY_KEY_SECRET });
     const { ms } = await timed(() =>
@@ -98,11 +134,15 @@ async function checkRazorpay(): Promise<CheckResult> {
       // key pair is valid and not just non-empty.
       withTimeout(client.payments.all({ count: 1 }), 5000)
     );
-    return { name: "razorpay", status: "ok", critical: true, latencyMs: ms };
+    return { name: "razorpay", status: "ok", critical: true, latencyMs: ms, checkedAt };
   } catch (err) {
-    return { name: "razorpay", status: "fail", critical: true, message: (err as Error).message };
+    return { ...failed("razorpay", true, err), checkedAt };
   }
 }
+
+// Asked at most once per 30 seconds, whoever opens the page and however often.
+const firebaseCheck = remembered(checkFirebase, OUTSIDE_CHECK_TTL_MS);
+const razorpayCheck = remembered(checkRazorpay, OUTSIDE_CHECK_TTL_MS);
 
 async function checkJwtConfig(): Promise<CheckResult> {
   // No network call possible/needed here — env.ts already zod-validates
@@ -114,43 +154,60 @@ async function checkJwtConfig(): Promise<CheckResult> {
   return { name: "jwt_config", status: ok ? "ok" : "fail", critical: true };
 }
 
+/** Stops everyone except the three callers listed at the top of this file. */
+async function assertMaySeeHealth(req: Request): Promise<void> {
+  if (isLocalRequest(req.socket.remoteAddress, req.headers["x-forwarded-for"])) return;
+  if (tokenMatches(req.headers["x-health-token"], env.HEALTH_CHECK_TOKEN)) return;
+
+  const header = req.headers.authorization;
+  if (!header?.startsWith("Bearer ")) {
+    throw new AppError("Sign in to the admin panel to see the system health check.", 401);
+  }
+  let userId: string;
+  try {
+    const decoded = jwt.verify(header.split(" ")[1], env.JWT_SECRET, { algorithms: ["HS256"] }) as { userId: string };
+    userId = decoded.userId;
+  } catch {
+    throw new AppError("Invalid or expired token", 401);
+  }
+
+  // Same rule as requirePermission(): read from the database on each request,
+  // so a removed permission or a blocked member is stopped straight away.
+  const user = await User.findById(userId).select("role permissions status").lean();
+  if (!user || user.status !== "active" || user.role === "customer") throw new AppError("Access denied", 403);
+  if (!effectivePermissions(user).includes(HEALTH_PERMISSION)) {
+    throw new AppError(`Access denied. Missing permission: ${HEALTH_PERMISSION}`, 403);
+  }
+}
+
 router.get(
   "/health",
-  async (req: Request, res: Response) => {
+  asyncHandler(async (req: Request, res: Response) => {
+    await assertMaySeeHealth(req);
     const verbose = req.query.verbose === "1";
 
     const results = await Promise.all([
       checkMongo(),
       checkRedis(),
-      checkFirebase(),
-      checkRazorpay(),
+      firebaseCheck(),
+      razorpayCheck(),
       checkJwtConfig(),
     ]);
 
-    const criticalFailures = results.filter(r => r.critical && r.status === "fail");
-    const anyFailures      = results.filter(r => r.status === "fail");
-
-    const overallStatus =
-      criticalFailures.length > 0 ? "unhealthy" :
-      anyFailures.length      > 0 ? "degraded"  :
-      "healthy";
-
-    if (overallStatus === "unhealthy") {
-      logger.error("Deep health check: unhealthy", { failures: criticalFailures.map(f => f.name) });
-    } else if (overallStatus === "degraded") {
-      logger.warn("Deep health check: degraded", { failures: anyFailures.map(f => f.name) });
+    const status = overallStatus(results);
+    const failures = results.filter((r) => r.status === "fail").map((f) => f.name);
+    if (status === "unhealthy") {
+      logger.error("Deep health check: unhealthy", { failures });
+    } else if (status === "degraded") {
+      logger.warn("Deep health check: degraded", { failures });
     }
 
-    const body = {
-      status: overallStatus,
+    res.status(status === "unhealthy" ? 503 : 200).json({
+      status,
       timestamp: new Date().toISOString(),
-      checks: results.map(r =>
-        verbose ? r : { name: r.name, status: r.status, critical: r.critical }
-      ),
-    };
-
-    res.status(overallStatus === "unhealthy" ? 503 : 200).json(body);
-  }
+      checks: results.map((r) => (verbose ? r : { name: r.name, status: r.status, critical: r.critical })),
+    });
+  })
 );
 
 export default router;

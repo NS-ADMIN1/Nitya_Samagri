@@ -104,3 +104,15 @@ export const updateMe = asyncHandler(async (req: Request, res: Response) => {
   const user = await authService.updateProfile(req.user!.userId, req.body);
   res.json({ success: true, data: { user } });
 });
+
+// POST /api/v1/auth/me/email/code
+export const sendMyEmailCode = asyncHandler(async (req: Request, res: Response) => {
+  await authService.sendEmailChangeCode(req.user!.userId, req.body.email);
+  res.json({ success: true, message: "We've sent a 6-digit code to that email." });
+});
+
+// POST /api/v1/auth/me/email/verify
+export const verifyMyEmail = asyncHandler(async (req: Request, res: Response) => {
+  const user = await authService.confirmEmailChange(req.user!.userId, req.body);
+  res.json({ success: true, message: "Your email is confirmed.", data: { user } });
+});

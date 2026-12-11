@@ -32,6 +32,7 @@ import { logger } from "../../utils/logger";
 import { isStaffEmail } from "../../utils/validators";
 import { attachReferral, ReferralInput } from "../pandit/referral.service";
 import { applicationSignInError } from "../pandit-registration/pandit-registration.rules";
+import { escapeHtml, maskEmail, profileEmailChange } from "./auth.rules";
 import {
   EmailOtpVerifyInput,
   PanditEmailCodeVerifyInput,
@@ -90,8 +91,9 @@ const EMAIL_CODE_SENDS_WINDOW   = 60 * 60; // …per hour
 const EMAIL_PROOF_EXPIRES_IN    = "30m";
 
 // Customer, staff and Pandit codes live under separate Redis keys, so a code
-// sent for one sign-in page can never be used on another.
-type CodeScope = "customer" | "staff" | "pandit";
+// sent for one sign-in page can never be used on another. "change" is the
+// code a signed-in customer gets to prove a new email for their account.
+type CodeScope = "customer" | "staff" | "pandit" | "change";
 const scopePrefix = (scope: CodeScope) => (scope === "customer" ? "" : `${scope}_`);
 
 const emailCodeKey  = (email: string, scope: CodeScope = "customer") => `${scopePrefix(scope)}email_otp:${email}`;
@@ -116,13 +118,15 @@ const emailProofSecret = () =>
  *   code; see sendStaffEmailCode.
  * • "pandit" (POST /auth/pandit/email-code/send) is the Pandit Dashboard's
  *   sign-in code; see sendPanditEmailCode.
+ * • "change" (POST /auth/me/email/code) proves a new email for a signed-in
+ *   customer; see sendEmailChangeCode.
  */
 export async function sendEmailCode(
   email: string,
-  purpose: "signup" | "login" | "staff" | "pandit" = "signup"
+  purpose: "signup" | "login" | "staff" | "pandit" | "change" = "signup"
 ): Promise<void> {
-  const scope: CodeScope = purpose === "staff" || purpose === "pandit" ? purpose : "customer";
-  const isSignIn = scope !== "customer";
+  const scope: CodeScope = purpose === "signup" || purpose === "login" ? "customer" : purpose;
+  const isSignIn = scope === "staff" || scope === "pandit";
 
   if (env.NODE_ENV !== "development" && (!env.GMAIL_USER || !env.GMAIL_APP_PASSWORD)) {
     throw new AppError(
@@ -152,7 +156,13 @@ export async function sendEmailCode(
   await redis.del(emailTriesKey(email, scope));
 
   const what =
-    scope === "staff" ? "admin panel sign-in code" : scope === "pandit" ? "Pandit Dashboard sign-in code" : "verification code";
+    scope === "staff"
+      ? "admin panel sign-in code"
+      : scope === "pandit"
+        ? "Pandit Dashboard sign-in code"
+        : scope === "change"
+          ? "code to confirm this email address"
+          : "verification code";
   try {
     await sendEmail({
       to: email,
@@ -165,7 +175,8 @@ export async function sendEmailCode(
     });
   } catch (err) {
     await redis.del(emailCodeKey(email, scope), emailWaitKey(email, scope));
-    const label = scope === "staff" ? "Staff sign-in" : scope === "pandit" ? "Pandit sign-in" : "Sign-up";
+    const label =
+      scope === "staff" ? "Staff sign-in" : scope === "pandit" ? "Pandit sign-in" : scope === "change" ? "Email change" : "Sign-up";
     logger.error(`${label} code email to ${email} failed: ${err instanceof Error ? err.message : err}`);
     throw new AppError(
       isSignIn
@@ -547,7 +558,8 @@ export async function renewSession(userId: string) {
 
 // ── Own profile ───────────────────────────────────────────────────────────────
 
-const PROFILE_FIELDS = "name phone email role isVerified loyaltyPoints loyaltyTier createdAt lastLoginAt permissions";
+const PROFILE_FIELDS =
+  "name phone email emailVerified role isVerified loyaltyPoints loyaltyTier createdAt lastLoginAt permissions";
 
 // The return type is written out (as plain `object`) because the build also
 // writes type files, and TypeScript cannot write out the very long type it
@@ -562,7 +574,17 @@ export async function getProfile(userId: string): Promise<object> {
   return { ...user, permissions };
 }
 
-/** A person edits their own name or email. Staff emails are their login, so those stay fixed. */
+const STAFF_EMAIL_FIXED = "A staff email can only be changed by the super admin";
+
+/** MongoDB's "this value is already used" error (the unique index on email). */
+const isDuplicateKey = (err: unknown) => (err as { code?: number } | null)?.code === 11000;
+
+/**
+ * A person edits their own name or email. Staff emails are their login, so
+ * those stay fixed. A customer's PROVEN email cannot be replaced here — see
+ * profileEmailChange() in auth.rules.ts — and an address saved here is always
+ * marked as not verified.
+ */
 export async function updateProfile(userId: string, input: UpdateProfileInput): Promise<object> {
   const user = await User.findById(userId);
   if (!user) throw new AppError("User not found", 404);
@@ -571,15 +593,92 @@ export async function updateProfile(userId: string, input: UpdateProfileInput): 
 
   if (input.email !== undefined) {
     const email = input.email.toLowerCase();
-    if (user.role !== "customer" && email !== user.email) {
-      throw new AppError("A staff email can only be changed by the super admin", 403);
+    const change = profileEmailChange(user, email);
+
+    if (change !== "same") {
+      if (user.role !== "customer") throw new AppError(STAFF_EMAIL_FIXED, 403);
+      if (change === "needs_code") {
+        const message = "To change your email, confirm the new address with the code we send to it.";
+        throw new AppError(message, 400, [{ field: "email", message }]);
+      }
+      if (await User.exists({ email, _id: { $ne: user._id } })) {
+        throw new AppError("Email already registered", 409);
+      }
+      user.email = email;
+      user.emailVerified = false;
     }
-    if (email !== user.email && (await User.exists({ email, _id: { $ne: user._id } }))) {
-      throw new AppError("Email already registered", 409);
-    }
-    user.email = email;
   }
 
-  await user.save();
+  try {
+    await user.save();
+  } catch (err) {
+    if (isDuplicateKey(err)) throw new AppError("Email already registered", 409);
+    throw err;
+  }
+  return getProfile(userId);
+}
+
+// ── Changing or confirming a customer's email ────────────────────────────────
+//
+// 1. POST /auth/me/email/code   { email }        → a 6-digit code goes to that address
+// 2. POST /auth/me/email/verify { email, code }  → the address becomes the account's
+//                                                  email, marked as verified
+// The same two calls confirm an email that was typed at sign-up but never proven.
+
+/** The signed-in customer, or an error for staff and Pandits (their email is their login). */
+async function loadCustomer(userId: string) {
+  const user = await User.findById(userId);
+  if (!user) throw new AppError("User not found", 404);
+  if (user.role !== "customer") throw new AppError(STAFF_EMAIL_FIXED, 403);
+  return user;
+}
+
+/** POST /auth/me/email/code — email a code to the address this customer wants on their account. */
+export async function sendEmailChangeCode(userId: string, email: string): Promise<void> {
+  const user = await loadCustomer(userId);
+  if (user.email === email && user.emailVerified) {
+    throw new AppError("This email is already confirmed on your account.", 400);
+  }
+  if (await User.exists({ email, _id: { $ne: user._id } })) throw new AppError("Email already registered", 409);
+  await sendEmailCode(email, "change");
+}
+
+/** POST /auth/me/email/verify — the code proves the address; it becomes the account's verified email. */
+export async function confirmEmailChange(userId: string, { email, code }: EmailOtpVerifyInput): Promise<object> {
+  const user = await loadCustomer(userId);
+  await checkEmailCode(email, code, "change");
+
+  if (await User.exists({ email, _id: { $ne: user._id } })) throw new AppError("Email already registered", 409);
+
+  const replaced = user.emailVerified && user.email && user.email !== email ? user.email : null;
+  user.email = email;
+  user.emailVerified = true;
+  try {
+    await user.save();
+  } catch (err) {
+    if (isDuplicateKey(err)) throw new AppError("Email already registered", 409);
+    throw err;
+  }
+
+  // The old address is told, so a change its owner did not make is noticed.
+  if (replaced) {
+    sendEmail({
+      to: replaced,
+      subject: "The email on your Nitya Samagri account was changed",
+      text:
+        `Namaste ${user.name},\n\nThe email address on your Nitya Samagri account was changed to ${maskEmail(email)}. ` +
+        `This address will no longer be used for your account.\n\n` +
+        `If you did not make this change, please contact Nitya Samagri support right away.\n\n— Nitya Samagri`,
+      html:
+        `<p>Namaste ${escapeHtml(user.name)},</p>` +
+        `<p>The email address on your Nitya Samagri account was changed to <strong>${escapeHtml(maskEmail(email))}</strong>. ` +
+        `This address will no longer be used for your account.</p>` +
+        `<p>If you did not make this change, please contact Nitya Samagri support right away.</p>` +
+        `<p>— Nitya Samagri</p>`,
+    }).catch((err) =>
+      logger.error(`Email-change notice to ${replaced} failed: ${err instanceof Error ? err.message : err}`)
+    );
+  }
+
   return getProfile(userId);
 }

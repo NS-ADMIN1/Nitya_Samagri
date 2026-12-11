@@ -29,6 +29,13 @@ const EnvSchema = z.object({
   // Requests allowed per IP per 15 minutes across the whole API.
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(1000),
 
+  // Lets an outside monitor read the deep health check
+  // (GET /api/v1/system/health) by sending this value in the X-Health-Token
+  // header. Leave it unset and only staff and the server itself can read it.
+  // A value shorter than 24 characters is ignored (see health.rules.ts) —
+  // it is not rejected here, so a typo in it can never stop the API starting.
+  HEALTH_CHECK_TOKEN: z.string().optional(),
+
   // An online-payment order that is still unpaid after this many minutes is
   // cancelled automatically and its stock and coupon are released.
   UNPAID_ORDER_MINUTES: z.coerce.number().int().min(5).default(30),

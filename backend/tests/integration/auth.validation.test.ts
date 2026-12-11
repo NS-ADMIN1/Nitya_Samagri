@@ -1,3 +1,4 @@
+import jwt from "jsonwebtoken";
 import request from "supertest";
 import app from "../../src/app";
 
@@ -167,5 +168,35 @@ describe("POST /api/v1/auth/staff/otp/verify (admin panel mobile OTP)", () => {
   it("refuses a request without an idToken", async () => {
     const res = await request(app).post("/api/v1/auth/staff/otp/verify").send({});
     expect(res.status).toBe(400);
+  });
+});
+describe("POST /api/v1/auth/me/email/code and /verify (changing an email)", () => {
+  const token = jwt.sign({ userId: "65f1c0a2b3c4d5e6f7a8b9c0", role: "customer" }, process.env.JWT_SECRET as string, {
+    expiresIn: "5m",
+  });
+
+  it.each(["/api/v1/auth/me/email/code", "/api/v1/auth/me/email/verify"])("refuses %s without a sign-in", async (path) => {
+    const res = await request(app).post(path).send({ email: "new@example.com", code: "123456" });
+    expect(res.status).toBe(401);
+  });
+
+  it("rejects an address that is not an email", async () => {
+    const res = await request(app)
+      .post("/api/v1/auth/me/email/code")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ email: "not-an-email" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.errors).toEqual(expect.arrayContaining([expect.objectContaining({ field: "email" })]));
+  });
+
+  it("rejects a code that is not 6 digits", async () => {
+    const res = await request(app)
+      .post("/api/v1/auth/me/email/verify")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ email: "new@example.com", code: "12ab" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.errors).toEqual(expect.arrayContaining([expect.objectContaining({ field: "code" })]));
   });
 });
