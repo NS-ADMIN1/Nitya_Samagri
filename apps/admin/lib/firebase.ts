@@ -5,9 +5,12 @@
 // returns goes to POST /api/v1/auth/staff/otp/verify, which verifies it
 // with firebase-admin and signs the staff member in.
 //
-// Uses the same Firebase project as the storefront, but its own Identity
-// Platform tenant: "Admin" (NEXT_PUBLIC_FIREBASE_TENANT_ID). Super Admins sign
-// in through the same tenant; their role comes from the backend database.
+// Uses the same Firebase project and user list as the storefront and the
+// Pandit Dashboard. No Identity Platform tenant: tenants can't send phone
+// OTPs (Firebase answers UNSUPPORTED_TENANT_OPERATION and no SMS goes out).
+// The backend lets in only numbers that belong to a staff account, and each
+// person's role (Super Admin included) comes from the backend database.
+// NEXT_PUBLIC_FIREBASE_TENANT_ID may still be set at build time; it is ignored.
 // adminns.in must be listed under Firebase console → Authentication →
 // Settings → Authorized domains, or Firebase refuses to send the SMS.
 
@@ -30,29 +33,16 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-/**
- * The Identity Platform tenant this app signs people in to (the "Admin"
- * tenant, e.g. Admin-4gpl1). The backend accepts this app's tokens only from it.
- */
-export const FIREBASE_TENANT_ID = process.env.NEXT_PUBLIC_FIREBASE_TENANT_ID || "";
-
-/**
- * False when the build has no Firebase settings or no tenant, so the page can
- * say so. Without a tenant the sign-in would land in the project-level user
- * list, which the backend no longer accepts.
- */
-export const isFirebaseConfigured = !!(firebaseConfig.apiKey && firebaseConfig.projectId && FIREBASE_TENANT_ID);
+/** False when the build has no Firebase settings, so the page can say so. */
+export const isFirebaseConfigured = !!(firebaseConfig.apiKey && firebaseConfig.projectId);
 
 function getFirebaseApp(): FirebaseApp {
   return getApps().length ? getApp() : initializeApp(firebaseConfig);
 }
 
 function getFirebaseAuth(): Auth {
-  const auth = getAuth(getFirebaseApp());
-  // Must be set before reCAPTCHA or signInWithPhoneNumber runs, so the
-  // account is made in (and the ID token issued by) this app's tenant.
-  if (auth.tenantId !== FIREBASE_TENANT_ID) auth.tenantId = FIREBASE_TENANT_ID || null;
-  return auth;
+  // No tenantId is set: the project-level user list (see the note at the top).
+  return getAuth(getFirebaseApp());
 }
 
 type RecaptchaWindow = typeof window & { __nsAdminRecaptcha?: RecaptchaVerifier };
@@ -84,6 +74,10 @@ export async function sendFirebaseOtp(phoneE164: string, containerId: string): P
     return await signInWithPhoneNumber(getFirebaseAuth(), phoneE164, getRecaptchaVerifier(containerId));
   } catch (err) {
     resetRecaptcha();
+    // Kept in production builds (next.config.ts keeps console.error), so the
+    // real reason is in the browser console when sign-in fails.
+    const code = typeof err === "object" && err !== null && "code" in err ? (err as { code: unknown }).code : "";
+    console.error("[staff-otp] Firebase could not send the OTP:", (typeof code === "string" && code) || err);
     throw err;
   }
 }

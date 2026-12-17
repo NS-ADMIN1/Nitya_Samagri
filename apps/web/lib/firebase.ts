@@ -6,11 +6,11 @@
 // it with firebase-admin and issues our own JWT pair. See
 // backend/src/config/firebase.ts and backend/src/modules/auth/auth.routes.ts.
 //
-// Multi-tenancy (Identity Platform): the storefront signs customers in to
-// the "Website" tenant only, set by NEXT_PUBLIC_FIREBASE_TENANT_ID
-// (e.g. Website-5c19j). The backend accepts a customer token only from that
-// tenant. Without a tenant ID the sign-in would go to the project-level
-// user list instead, so this file refuses to send an OTP in that case.
+// No Identity Platform tenant here. Tenants can't send phone OTPs: Firebase
+// answers UNSUPPORTED_TENANT_OPERATION and no SMS goes out. So customers sign
+// in to the project-level user list, as the Pandit Dashboard and admin panel
+// do, and the backend decides who may use which site from its own database.
+// NEXT_PUBLIC_FIREBASE_TENANT_ID may still be set at build time; it is ignored.
 
 import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
 import {
@@ -30,28 +30,16 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-/** The Identity Platform tenant customers sign in to (the "Website" tenant). */
-export const FIREBASE_TENANT_ID = process.env.NEXT_PUBLIC_FIREBASE_TENANT_ID || "";
-
-/** False when the build has no Firebase settings or no tenant, so the page can say so. */
-export const isFirebaseConfigured = !!(
-  firebaseConfig.apiKey &&
-  firebaseConfig.projectId &&
-  FIREBASE_TENANT_ID
-);
+/** False when the build has no Firebase settings, so the page can say so. */
+export const isFirebaseConfigured = !!(firebaseConfig.apiKey && firebaseConfig.projectId);
 
 function getFirebaseApp(): FirebaseApp {
   return getApps().length ? getApp() : initializeApp(firebaseConfig);
 }
 
 export function getFirebaseAuth(): Auth {
-  const auth = getAuth(getFirebaseApp());
-  // Must be set before reCAPTCHA or signInWithPhoneNumber runs, so the
-  // account is made in (and the ID token issued by) the Website tenant.
-  if (auth.tenantId !== FIREBASE_TENANT_ID) {
-    auth.tenantId = FIREBASE_TENANT_ID || null;
-  }
-  return auth;
+  // No tenantId is set: the project-level user list (see the note at the top).
+  return getAuth(getFirebaseApp());
 }
 
 // Invisible reCAPTCHA, required by Firebase phone auth. `containerId` must
@@ -89,8 +77,8 @@ export async function sendFirebaseOtp(
   if (!isFirebaseConfigured) {
     // Logged for whoever deploys; the login page shows its own message.
     console.error(
-      "Firebase phone login is not set up: NEXT_PUBLIC_FIREBASE_API_KEY, " +
-        "NEXT_PUBLIC_FIREBASE_PROJECT_ID and NEXT_PUBLIC_FIREBASE_TENANT_ID must be set at build time."
+      "Firebase phone login is not set up: NEXT_PUBLIC_FIREBASE_API_KEY and " +
+        "NEXT_PUBLIC_FIREBASE_PROJECT_ID must be set at build time."
     );
     throw new Error("Mobile OTP login is not available right now.");
   }
@@ -98,6 +86,45 @@ export async function sendFirebaseOtp(
     return await signInWithPhoneNumber(getFirebaseAuth(), phoneE164, getRecaptchaVerifier(containerId));
   } catch (err) {
     resetRecaptcha();
+    // Kept in production builds (next.config.ts keeps console.error), so the
+    // real reason is in the browser console when someone reports a problem.
+    console.error("[otp] Firebase could not send the OTP:", firebaseErrorCode(err) || err);
     throw err;
+  }
+}
+
+/** Firebase's error code, e.g. "auth/too-many-requests" ("" when there is none). */
+export function firebaseErrorCode(err: unknown): string {
+  if (typeof err === "object" && err !== null && "code" in err) {
+    const { code } = err as { code: unknown };
+    if (typeof code === "string") return code;
+  }
+  return "";
+}
+
+/**
+ * The message the customer sees when sendFirebaseOtp fails. Problems the
+ * customer can't fix (our Firebase or domain set-up) end with Firebase's
+ * short code, e.g. "(captcha-check-failed)", so a screenshot is enough to
+ * see what went wrong.
+ */
+export function otpSendErrorMessage(err: unknown): string {
+  const code = firebaseErrorCode(err);
+  switch (code) {
+    case "auth/invalid-phone-number":
+    case "auth/missing-phone-number":
+      return "We couldn't send the OTP. Please check the number and try again.";
+    case "auth/too-many-requests":
+    case "auth/quota-exceeded":
+      return "Too many OTP requests. Please wait a few minutes and try again.";
+    case "auth/network-request-failed":
+      return "We couldn't reach the OTP service. Please check your internet connection and try again.";
+    default: {
+      const shortCode = code.replace(/^auth\//, "");
+      return (
+        "We couldn't send the OTP right now. Please try again in a few minutes, or use your Email-ID instead." +
+        (shortCode ? ` (${shortCode})` : "")
+      );
+    }
   }
 }

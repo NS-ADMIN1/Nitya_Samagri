@@ -34,7 +34,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { ConfirmationResult } from "firebase/auth";
 import { apiFetch, isLoggedIn, saveSession, toE164Phone, updateStoredUser } from "../../lib/auth";
 import type { SessionUser } from "../../lib/auth";
-import { isFirebaseConfigured, sendFirebaseOtp } from "../../lib/firebase";
+import { isFirebaseConfigured, otpSendErrorMessage, sendFirebaseOtp } from "../../lib/firebase";
 import { clearReferral, getReferral } from "../../lib/referral";
 import { BRAND } from "../../lib/theme";
 import OtpInput from "../../components/ui/OtpInput";
@@ -198,8 +198,7 @@ function LoginForm() {
       setError("Enter a valid 10-digit mobile number.");
       return;
     }
-    // This build has no Firebase settings or no customer tenant
-    // (NEXT_PUBLIC_FIREBASE_TENANT_ID), so no SMS can be sent.
+    // This build has no Firebase settings, so no SMS can be sent.
     if (!isFirebaseConfigured) {
       setError("Mobile OTP login is not available right now. Please use your Email-ID instead.");
       return;
@@ -210,8 +209,9 @@ function LoginForm() {
       setOtp("");
       setStep("phoneOtp");
       setResendIn(RESEND_WAIT_SECONDS);
-    } catch {
-      setError("We couldn't send the OTP. Please check the number and try again.");
+    } catch (err) {
+      // Says why (e.g. too many tries), with Firebase's code for set-up problems.
+      setError(otpSendErrorMessage(err));
     } finally {
       setLoading(false);
     }

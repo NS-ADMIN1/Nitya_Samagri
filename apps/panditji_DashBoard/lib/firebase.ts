@@ -5,8 +5,11 @@
 // returns goes to POST /api/v1/auth/pandit/otp/verify, which verifies it
 // with firebase-admin and signs the Pandit in.
 //
-// Uses the same Firebase project as the storefront and admin, but its own
-// Identity Platform tenant: "Pandit" (NEXT_PUBLIC_FIREBASE_TENANT_ID).
+// Uses the same Firebase project and user list as the storefront and admin.
+// No Identity Platform tenant: tenants can't send phone OTPs (Firebase
+// answers UNSUPPORTED_TENANT_OPERATION and no SMS goes out). The backend
+// lets in only numbers that belong to a Pandit, from its own database.
+// NEXT_PUBLIC_FIREBASE_TENANT_ID may still be set at build time; it is ignored.
 // panditji.nityasamagri.in (the portal's live address) must be listed under
 // Firebase console → Authentication → Settings → Authorized domains, or
 // Firebase refuses to send the SMS.
@@ -32,29 +35,16 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-/**
- * The Identity Platform tenant this app signs people in to (the "Pandit"
- * tenant, e.g. Pandit-ye501). The backend accepts this app's tokens only from it.
- */
-export const FIREBASE_TENANT_ID = process.env.NEXT_PUBLIC_FIREBASE_TENANT_ID || "";
-
-/**
- * False when the build has no Firebase settings or no tenant, so the page can
- * say so. Without a tenant the sign-in would land in the project-level user
- * list, which the backend no longer accepts.
- */
-export const isFirebaseConfigured = !!(firebaseConfig.apiKey && firebaseConfig.projectId && FIREBASE_TENANT_ID);
+/** False when the build has no Firebase settings, so the page can say so. */
+export const isFirebaseConfigured = !!(firebaseConfig.apiKey && firebaseConfig.projectId);
 
 function getFirebaseApp(): FirebaseApp {
   return getApps().length ? getApp() : initializeApp(firebaseConfig);
 }
 
 function getFirebaseAuth(): Auth {
-  const auth = getAuth(getFirebaseApp());
-  // Must be set before reCAPTCHA or signInWithPhoneNumber runs, so the
-  // account is made in (and the ID token issued by) this app's tenant.
-  if (auth.tenantId !== FIREBASE_TENANT_ID) auth.tenantId = FIREBASE_TENANT_ID || null;
-  return auth;
+  // No tenantId is set: the project-level user list (see the note at the top).
+  return getAuth(getFirebaseApp());
 }
 
 type RecaptchaWindow = typeof window & { __nsPanditRecaptcha?: RecaptchaVerifier; __nsPanditRecaptchaEl?: HTMLElement | null };
@@ -171,10 +161,10 @@ export function currentFirebaseUser(): Promise<User | null> {
     let stop: (() => void) | undefined;
     stop = onAuthStateChanged(auth, (user) => {
       stop?.();
-      // A browser still signed in from before the move to tenants holds a
-      // project-level Firebase user, whose token the backend now refuses.
-      // Sign it out so the Pandit simply verifies the number again.
-      if (user && user.tenantId !== FIREBASE_TENANT_ID) {
+      // A user from a tenant (left over from an earlier set-up) is not one
+      // this portal signs in. Sign it out so the Pandit simply verifies the
+      // number again.
+      if (user && user.tenantId) {
         signOut(auth).catch(() => undefined).finally(() => resolve(null));
         return;
       }

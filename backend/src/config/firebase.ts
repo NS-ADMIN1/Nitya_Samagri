@@ -5,9 +5,12 @@
 // verifies the ID token the client gets back) and available for push
 // notifications later. Required in all environments — see env.ts.
 //
-// Multi-tenancy (Identity Platform): customers, Pandits and staff sign in to
-// separate tenants of the same project. Every caller of verifyOtpToken names
-// the tenant its route expects, and a token from any other tenant is refused.
+// Phone OTP tokens come from the project-level user list, because Identity
+// Platform tenants can't send phone OTPs (Firebase answers
+// UNSUPPORTED_TENANT_OPERATION and no SMS goes out). Every caller of
+// verifyOtpToken names its sign-in door, and then checks the verified number
+// against its own records (customer, Pandit or staff). A token that names a
+// tenant other than the door's own is refused (firebase.tenants.ts).
 
 import admin from "firebase-admin";
 import { env } from "./env";
@@ -58,8 +61,9 @@ function peekTokenClaims(idToken: string): { aud?: string; iss?: string; iat?: n
 /**
  * Verifies a Firebase phone-auth ID token (sent by the client after the
  * user completes OTP verification) and returns the verified phone number.
- * `tenant` is the sign-in door the token was sent to; the token must come
- * from that door's Identity Platform tenant (see firebase.tenants.ts).
+ * `tenant` is the sign-in door the token was sent to. The token must come
+ * from the project-level user list, or from that door's own tenant (see
+ * firebase.tenants.ts).
  * Throws AppError(401) on any invalid/expired/wrong-tenant token, and logs
  * the real reason so the cause can be found from the server logs.
  */
@@ -69,13 +73,16 @@ export async function verifyOtpToken(
 ): Promise<{ phone: string; firebaseUid: string }> {
   const expectedTenantId = tenantIdFor(tenant, env);
   const tokenTenant = peekTokenClaims(idToken).tenant;
-  const check = tokenCheckFor(tokenTenant, expectedTenantId, env.FIREBASE_ACCEPT_PROJECT_TOKENS);
+  // `true`: a token with no tenant (every phone OTP sign-in) is always
+  // checked against the project-level user list, whatever
+  // FIREBASE_ACCEPT_PROJECT_TOKENS says, because tenants can't send phone OTPs.
+  const check = tokenCheckFor(tokenTenant, expectedTenantId, true);
 
   if (check === "reject") {
     logger.warn("Firebase ID token from the wrong tenant refused", {
       door: tenant,
       expectedTenant: expectedTenantId,
-      tokenTenant: tokenTenant ?? "(none: project-level user list)",
+      tokenTenant,
     });
     throw new AppError("Invalid or expired OTP token", 401);
   }
@@ -88,9 +95,6 @@ export async function verifyOtpToken(
     // A project-level check must really be a token with no tenant.
     if (check === "project" && decoded.firebase?.tenant) {
       throw new AppError("Invalid or expired OTP token", 401);
-    }
-    if (check === "project") {
-      logger.info(`Phone OTP accepted from the project-level user list (changeover) at the ${tenant} door.`);
     }
     if (!decoded.phone_number) {
       throw new AppError("Token has no verified phone number", 401);
