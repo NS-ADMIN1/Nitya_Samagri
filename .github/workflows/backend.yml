@@ -149,6 +149,12 @@ jobs:
           FIREBASE_PROJECT_ID:     ${{ secrets.FIREBASE_PROJECT_ID }}
           FIREBASE_CLIENT_EMAIL:   ${{ secrets.FIREBASE_CLIENT_EMAIL }}
           FIREBASE_PRIVATE_KEY:    ${{ secrets.FIREBASE_PRIVATE_KEY }}
+          # Identity Platform tenant ids. These are the same secrets the three
+          # sites are built with (frontend.yml, panditji.yml, admin.yml), so the
+          # API always expects the tenant each site signs its users in to.
+          FIREBASE_TENANT_WEBSITE: ${{ secrets.WEB_FIREBASE_TENANT_ID }}
+          FIREBASE_TENANT_PANDIT:  ${{ secrets.PANDIT_FIREBASE_TENANT_ID }}
+          FIREBASE_TENANT_ADMIN:   ${{ secrets.ADMIN_FIREBASE_TENANT_ID }}
           RAZORPAY_KEY_ID:         ${{ secrets.RAZORPAY_KEY_ID }}
           RAZORPAY_KEY_SECRET:     ${{ secrets.RAZORPAY_KEY_SECRET }}
           RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
@@ -157,7 +163,7 @@ jobs:
           username: ${{ secrets.SERVER_USER }}
           key:      ${{ secrets.SERVER_SSH_KEY }}
           timeout:  120s
-          envs:     FIREBASE_PROJECT_ID,FIREBASE_CLIENT_EMAIL,FIREBASE_PRIVATE_KEY,RAZORPAY_KEY_ID,RAZORPAY_KEY_SECRET,RAZORPAY_WEBHOOK_SECRET
+          envs:     FIREBASE_PROJECT_ID,FIREBASE_CLIENT_EMAIL,FIREBASE_PRIVATE_KEY,FIREBASE_TENANT_WEBSITE,FIREBASE_TENANT_PANDIT,FIREBASE_TENANT_ADMIN,RAZORPAY_KEY_ID,RAZORPAY_KEY_SECRET,RAZORPAY_WEBHOOK_SECRET
           script: |
             set -e
             cd ~/Nitya_Samagri
@@ -169,6 +175,10 @@ jobs:
               echo "❌ One or more FIREBASE_* secrets are empty — check repo Settings → Secrets and variables → Actions."
               exit 1
             fi
+            if [ -z "$FIREBASE_TENANT_WEBSITE" ] || [ -z "$FIREBASE_TENANT_PANDIT" ] || [ -z "$FIREBASE_TENANT_ADMIN" ]; then
+              echo "❌ One or more Firebase tenant secrets are empty (WEB_FIREBASE_TENANT_ID, PANDIT_FIREBASE_TENANT_ID, ADMIN_FIREBASE_TENANT_ID) — check repo Settings → Secrets and variables → Actions."
+              exit 1
+            fi
             if [ -z "$RAZORPAY_KEY_ID" ] || [ -z "$RAZORPAY_KEY_SECRET" ]; then
               echo "❌ One or more RAZORPAY_* secrets are empty — check repo Settings → Secrets and variables → Actions."
               exit 1
@@ -178,16 +188,20 @@ jobs:
               exit 1
             fi
 
-            # Sync Firebase + Razorpay credentials from GitHub Secrets into
-            # backend/.env so the server never relies on a hand-edited value again.
+            # Sync Firebase (keys + tenant ids) + Razorpay credentials from GitHub
+            # Secrets into backend/.env so the server never relies on a hand-edited value again.
             ENV_FILE=backend/.env
             grep -v -e '^FIREBASE_PROJECT_ID=' -e '^FIREBASE_CLIENT_EMAIL=' -e '^FIREBASE_PRIVATE_KEY=' \
+                    -e '^FIREBASE_TENANT_WEBSITE=' -e '^FIREBASE_TENANT_PANDIT=' -e '^FIREBASE_TENANT_ADMIN=' \
                     -e '^RAZORPAY_KEY_ID=' -e '^RAZORPAY_KEY_SECRET=' -e '^RAZORPAY_WEBHOOK_SECRET=' "$ENV_FILE" > "$ENV_FILE.tmp" || true
             {
               cat "$ENV_FILE.tmp"
               echo "FIREBASE_PROJECT_ID=$FIREBASE_PROJECT_ID"
               echo "FIREBASE_CLIENT_EMAIL=$FIREBASE_CLIENT_EMAIL"
               echo "FIREBASE_PRIVATE_KEY=\"$FIREBASE_PRIVATE_KEY\""
+              echo "FIREBASE_TENANT_WEBSITE=$FIREBASE_TENANT_WEBSITE"
+              echo "FIREBASE_TENANT_PANDIT=$FIREBASE_TENANT_PANDIT"
+              echo "FIREBASE_TENANT_ADMIN=$FIREBASE_TENANT_ADMIN"
               echo "RAZORPAY_KEY_ID=$RAZORPAY_KEY_ID"
               echo "RAZORPAY_KEY_SECRET=$RAZORPAY_KEY_SECRET"
               echo "RAZORPAY_WEBHOOK_SECRET=$RAZORPAY_WEBHOOK_SECRET"
