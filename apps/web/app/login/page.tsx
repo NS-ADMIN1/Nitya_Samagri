@@ -34,7 +34,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { ConfirmationResult } from "firebase/auth";
 import { apiFetch, isLoggedIn, saveSession, toE164Phone, updateStoredUser } from "../../lib/auth";
 import type { SessionUser } from "../../lib/auth";
-import { sendFirebaseOtp } from "../../lib/firebase";
+import { isFirebaseConfigured, sendFirebaseOtp } from "../../lib/firebase";
 import { clearReferral, getReferral } from "../../lib/referral";
 import { BRAND } from "../../lib/theme";
 import OtpInput from "../../components/ui/OtpInput";
@@ -196,6 +196,12 @@ function LoginForm() {
     const e164 = toE164Phone(phone);
     if (!e164) {
       setError("Enter a valid 10-digit mobile number.");
+      return;
+    }
+    // This build has no Firebase settings or no customer tenant
+    // (NEXT_PUBLIC_FIREBASE_TENANT_ID), so no SMS can be sent.
+    if (!isFirebaseConfigured) {
+      setError("Mobile OTP login is not available right now. Please use your Email-ID instead.");
       return;
     }
     setLoading(true);

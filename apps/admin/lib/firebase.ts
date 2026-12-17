@@ -5,7 +5,9 @@
 // returns goes to POST /api/v1/auth/staff/otp/verify, which verifies it
 // with firebase-admin and signs the staff member in.
 //
-// Uses the same Firebase project as the storefront (apps/web/lib/firebase.ts).
+// Uses the same Firebase project as the storefront, but its own Identity
+// Platform tenant: "Admin" (NEXT_PUBLIC_FIREBASE_TENANT_ID). Super Admins sign
+// in through the same tenant; their role comes from the backend database.
 // adminns.in must be listed under Firebase console → Authentication →
 // Settings → Authorized domains, or Firebase refuses to send the SMS.
 
@@ -28,15 +30,29 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-/** False when the build has no Firebase settings, so the page can say so. */
-export const isFirebaseConfigured = !!(firebaseConfig.apiKey && firebaseConfig.projectId);
+/**
+ * The Identity Platform tenant this app signs people in to (the "Admin"
+ * tenant, e.g. Admin-4gpl1). The backend accepts this app's tokens only from it.
+ */
+export const FIREBASE_TENANT_ID = process.env.NEXT_PUBLIC_FIREBASE_TENANT_ID || "";
+
+/**
+ * False when the build has no Firebase settings or no tenant, so the page can
+ * say so. Without a tenant the sign-in would land in the project-level user
+ * list, which the backend no longer accepts.
+ */
+export const isFirebaseConfigured = !!(firebaseConfig.apiKey && firebaseConfig.projectId && FIREBASE_TENANT_ID);
 
 function getFirebaseApp(): FirebaseApp {
   return getApps().length ? getApp() : initializeApp(firebaseConfig);
 }
 
 function getFirebaseAuth(): Auth {
-  return getAuth(getFirebaseApp());
+  const auth = getAuth(getFirebaseApp());
+  // Must be set before reCAPTCHA or signInWithPhoneNumber runs, so the
+  // account is made in (and the ID token issued by) this app's tenant.
+  if (auth.tenantId !== FIREBASE_TENANT_ID) auth.tenantId = FIREBASE_TENANT_ID || null;
+  return auth;
 }
 
 type RecaptchaWindow = typeof window & { __nsAdminRecaptcha?: RecaptchaVerifier };

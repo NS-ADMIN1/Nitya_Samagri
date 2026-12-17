@@ -26,7 +26,8 @@ const maskPhone = (phone: string) => `${phone.slice(0, 3)} ••••• •${
 
 /** The mobile number proven by this OTP token; only Indian numbers. */
 async function provenPhone(idToken: string) {
-  const { phone, firebaseUid } = await verifyOtpToken(idToken);
+  // The registration form runs on the Pandit Dashboard: Pandit tenant.
+  const { phone, firebaseUid } = await verifyOtpToken(idToken, "pandit");
   if (!INDIAN_MOBILE_RE.test(phone)) {
     throw new AppError("Please use an Indian mobile number (+91).", 400, [{ field: "phone", message: "Please use an Indian mobile number (+91)." }]);
   }

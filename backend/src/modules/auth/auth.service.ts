@@ -288,7 +288,7 @@ export async function register(input: RegisterInput) {
 
   let phoneProof: { firebaseUid: string } | null = null;
   if (idToken) {
-    const otp = await verifyOtpToken(idToken);
+    const otp = await verifyOtpToken(idToken, "website");
     if (otp.phone !== phone) throw new AppError("The verified phone number does not match", 400);
     phoneProof = { firebaseUid: otp.firebaseUid };
   }
@@ -382,7 +382,8 @@ export async function loginStaffWithEmailCode({ email, code }: StaffEmailCodeVer
  * phone-OTP token. The number must belong to an existing staff account.
  */
 export async function loginStaffWithOtp(idToken: string) {
-  const { phone, firebaseUid } = await verifyOtpToken(idToken);
+  // Every staff role, Super Admin included, signs in through the Admin tenant.
+  const { phone, firebaseUid } = await verifyOtpToken(idToken, "admin");
 
   const staff = await findStaff({ phone });
   if (!staff) throw new AppError("This mobile number is not registered for admin panel access.", 403);
@@ -452,7 +453,7 @@ export async function loginPanditWithEmailCode({ email, code }: PanditEmailCodeV
  * token. The number must belong to an existing Pandit account.
  */
 export async function loginPanditWithOtp(idToken: string) {
-  const { phone, firebaseUid } = await verifyOtpToken(idToken);
+  const { phone, firebaseUid } = await verifyOtpToken(idToken, "pandit");
 
   const pandit = await findPandit({ phone });
   if (!pandit) {
@@ -479,7 +480,7 @@ export async function loginPanditWithOtp(idToken: string) {
  * therefore removes it, and the account continues with OTP login.
  */
 export async function loginWithOtp(idToken: string, referral?: ReferralInput) {
-  const { phone, firebaseUid } = await verifyOtpToken(idToken);
+  const { phone, firebaseUid } = await verifyOtpToken(idToken, "website");
 
   let user = await User.findOne({ phone }).select("+password");
   const isNewUser = !user;
