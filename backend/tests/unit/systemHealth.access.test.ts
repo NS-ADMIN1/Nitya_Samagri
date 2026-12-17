@@ -40,12 +40,15 @@ function accountIs(account: { role: string; status?: string; permissions?: strin
     .mockReturnValue({ select: () => ({ lean: async () => found }) } as unknown as ReturnType<typeof User.findById>);
 }
 
-const listUsers = jest.fn();
+// The Firebase check asks for each configured Identity Platform tenant.
+const getTenant = jest.fn();
 
 beforeEach(() => {
   (env as { HEALTH_CHECK_TOKEN?: string }).HEALTH_CHECK_TOKEN = undefined;
-  jest.spyOn(firebaseAdmin, "auth").mockReturnValue({ listUsers } as unknown as ReturnType<typeof firebaseAdmin.auth>);
-  listUsers.mockResolvedValue({ users: [] });
+  jest
+    .spyOn(firebaseAdmin, "auth")
+    .mockReturnValue({ tenantManager: () => ({ getTenant }) } as unknown as ReturnType<typeof firebaseAdmin.auth>);
+  getTenant.mockResolvedValue({ tenantId: "test-website" });
   paymentsAll.mockRejectedValue({ statusCode: 401, error: { code: "BAD_REQUEST_ERROR", description: "Authentication failed" } });
 });
 
@@ -57,7 +60,7 @@ describe("GET /api/v1/system/health — visitors are kept out", () => {
 
     expect(res.status).toBe(401);
     expect(res.body.checks).toBeUndefined();
-    expect(listUsers).not.toHaveBeenCalled();
+    expect(getTenant).not.toHaveBeenCalled();
     expect(paymentsAll).not.toHaveBeenCalled();
   });
 
@@ -153,6 +156,6 @@ describe("GET /api/v1/system/health — who gets the report", () => {
     await request(app).get(URL);
     await request(app).get(`${URL}?verbose=1`);
 
-    expect(listUsers.mock.calls.length + paymentsAll.mock.calls.length).toBe(0);
+    expect(getTenant.mock.calls.length + paymentsAll.mock.calls.length).toBe(0);
   });
 });

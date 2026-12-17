@@ -111,10 +111,18 @@ async function checkFirebase(): Promise<CheckResult> {
   const checkedAt = new Date().toISOString();
   try {
     const { ms } = await timed(async () => {
-      // listUsers(1) is a real authenticated call to the Firebase Admin
+      // getTenant() is a real authenticated call to the Firebase Admin
       // API — cheap, read-only, and proves the service-account creds and
-      // project ID actually work (not just that they're present).
-      await withTimeout(firebaseAdmin.auth().listUsers(1), 5000);
+      // project ID work, and that each configured tenant id exists.
+      const tenants = firebaseAdmin.auth().tenantManager();
+      await withTimeout(
+        Promise.all(
+          [env.FIREBASE_TENANT_WEBSITE, env.FIREBASE_TENANT_PANDIT, env.FIREBASE_TENANT_ADMIN].map((id) =>
+            tenants.getTenant(id)
+          )
+        ),
+        5000
+      );
     });
     return { name: "firebase", status: "ok", critical: true, latencyMs: ms, checkedAt };
   } catch (err) {

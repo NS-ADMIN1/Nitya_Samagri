@@ -111,6 +111,24 @@ const EnvSchema = z.object({
   FIREBASE_PROJECT_ID: z.string().min(1, "FIREBASE_PROJECT_ID is required for OTP auth"),
   FIREBASE_CLIENT_EMAIL: z.string().min(1, "FIREBASE_CLIENT_EMAIL is required for OTP auth"),
   FIREBASE_PRIVATE_KEY: z.string().min(1, "FIREBASE_PRIVATE_KEY is required for OTP auth"),
+
+  // Identity Platform tenants (Firebase console → Identity Platform →
+  // Tenants). Each sign-in route accepts a phone-OTP token only from its own
+  // tenant, so a customer's token can never open the admin panel:
+  //   WEBSITE — customers on the storefront (apps/web) — e.g. Website-5c19j
+  //   PANDIT  — Pandit Dashboard sign-in + registration form — e.g. Pandit-ye501
+  //   ADMIN   — every staff member on the admin panel, Super Admins too
+  //             (the role comes from User.role, not Firebase) — e.g. Admin-4gpl1
+  FIREBASE_TENANT_WEBSITE: z.string().min(1, "FIREBASE_TENANT_WEBSITE is required for OTP auth"),
+  FIREBASE_TENANT_PANDIT: z.string().min(1, "FIREBASE_TENANT_PANDIT is required for OTP auth"),
+  FIREBASE_TENANT_ADMIN: z.string().min(1, "FIREBASE_TENANT_ADMIN is required for OTP auth"),
+  // Changeover only: "true" also accepts tokens from the old project-level
+  // user list (no tenant), so logins keep working while the three websites
+  // are redeployed with their tenant. Set back to "false" once they are.
+  FIREBASE_ACCEPT_PROJECT_TOKENS: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
 });
 
 type Env = z.infer<typeof EnvSchema>;
