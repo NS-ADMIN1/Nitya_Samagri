@@ -1,4 +1,4 @@
-gimport { mockRedisInstance } from "../mocks/ioredis.mock";
+import { mockRedisInstance } from "../mocks/ioredis.mock";
 
 jest.mock("../../src/integrations/mail", () => ({ sendEmail: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("../../src/database/models/User", () => ({ User: { findById: jest.fn(), exists: jest.fn() } }));
