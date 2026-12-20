@@ -38,8 +38,6 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET:      process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET      || "",
     NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || "",
     NEXT_PUBLIC_FIREBASE_APP_ID:              process.env.NEXT_PUBLIC_FIREBASE_APP_ID              || "",
-    // Identity Platform tenant this app signs people in to (lib/firebase.ts).
-    NEXT_PUBLIC_FIREBASE_TENANT_ID:           process.env.NEXT_PUBLIC_FIREBASE_TENANT_ID           || "",
   },
 
   // ── Strict security — admin must not be iframe-able ───────────────────────

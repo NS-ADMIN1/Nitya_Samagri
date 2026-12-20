@@ -21,6 +21,7 @@ import { Payout } from "../../database/models/Payout";
 import { ReferralScan } from "../../database/models/ReferralScan";
 import { User } from "../../database/models/User";
 import { AppError } from "../../utils/AppError";
+import { hasRole } from "../../utils/roles";
 import { istDateLabel } from "./commission.service";
 import { customerOrderStats } from "./customers.service";
 import { balancesFor } from "./ledger.service";
@@ -54,10 +55,10 @@ const siteLabel = () => new URL(env.STORE_URL).host.replace(/^www\./, "");
 
 async function loadPandit(userId: string) {
   const [user, profile] = await Promise.all([
-    User.findById(userId).select("name role").lean(),
+    User.findById(userId).select("name role roles").lean(),
     PanditProfile.findOne({ userId }).select("panditCode partnerStatus qrIssuedAt partnerSince createdAt").lean(),
   ]);
-  if (!user || user.role !== "pandit" || !profile?.panditCode) throw new AppError("Pandit profile not found", 404);
+  if (!user || !hasRole(user, "pandit") || !profile?.panditCode) throw new AppError("Pandit profile not found", 404);
   return { name: user.name, code: profile.panditCode, profile };
 }
 

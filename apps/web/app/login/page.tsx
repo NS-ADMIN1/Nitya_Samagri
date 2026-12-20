@@ -198,8 +198,7 @@ function LoginForm() {
       setError("Enter a valid 10-digit mobile number.");
       return;
     }
-    // This build has no Firebase settings or no customer tenant
-    // (NEXT_PUBLIC_FIREBASE_TENANT_ID), so no SMS can be sent.
+    // This build has no Firebase settings, so no SMS can be sent.
     if (!isFirebaseConfigured) {
       setError("Mobile OTP login is not available right now. Please use your Email-ID instead.");
       return;

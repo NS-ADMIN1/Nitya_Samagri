@@ -22,6 +22,7 @@ import { sendEmail } from "../../integrations/mail";
 import { AppError } from "../../utils/AppError";
 import { decryptSecret, encryptSecret } from "../../utils/crypto";
 import { logger } from "../../utils/logger";
+import { hasRole, roleFilter } from "../../utils/roles";
 import { renewSession } from "../auth/auth.service";
 import { notifyPandit, unreadCount } from "./notification.service";
 import { ACCOUNT_NUMBER_RE, IFSC_RE, maskPan, maskUpi, payoutMethodLabel, UPI_RE } from "./pandit.rules";
@@ -31,7 +32,7 @@ const oid = (id: string) => new Types.ObjectId(id);
 
 async function loadPandit(userId: string) {
   const [user, profile] = await Promise.all([User.findById(userId), PanditProfile.findOne({ userId })]);
-  if (!user || user.role !== "pandit" || !profile) throw new AppError("Pandit profile not found", 404);
+  if (!user || !hasRole(user, "pandit") || !profile) throw new AppError("Pandit profile not found", 404);
   return { user, profile };
 }
 
@@ -295,7 +296,7 @@ export async function confirmEmailChange(token: string): Promise<EmailConfirmRes
   if (await User.exists({ email, _id: { $ne: userId } })) return "taken";
 
   try {
-    const updated = await User.updateOne({ _id: userId, role: "pandit" }, { $set: { email, emailVerified: true } });
+    const updated = await User.updateOne({ _id: userId, ...roleFilter("pandit") }, { $set: { email, emailVerified: true } });
     if (!updated.matchedCount) return "expired";
   } catch (err) {
     if ((err as { code?: number }).code === 11000) return "taken";
@@ -495,5 +496,5 @@ export async function addUpi(userId: string, upiIdInput: string) {
 
 /** POST /pandit/sessions/logout-others — returns fresh tokens for this device. */
 export function signOutOtherDevices(userId: string) {
-  return renewSession(userId);
+  return renewSession(userId, "pandit");
 }

@@ -106,8 +106,9 @@ function isRealOrder(order: LeanOrder): boolean {
 async function createCommission(order: LeanOrder, program: ProgramRules): Promise<void> {
   if (isVoidOrderStatus(order.status) || !isRealOrder(order)) return;
 
-  const customer = await User.findById(order.userId).select("role referredBy referredAt").lean();
-  if (!customer?.referredBy || customer.role !== "customer") return;
+  // Everybody is a customer, so any account that was referred and then orders earns the Pandit commission.
+  const customer = await User.findById(order.userId).select("referredBy referredAt").lean();
+  if (!customer?.referredBy) return;
   if (!withinAttribution(customer.referredAt ?? order.createdAt, order.createdAt, program.attributionMonths)) return;
 
   const profile = await PanditProfile.findOne({ userId: customer.referredBy, partnerStatus: "active" }).select("commissionRate").lean();

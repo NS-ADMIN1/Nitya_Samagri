@@ -6,7 +6,18 @@ export interface IUser extends Document {
   phone: string;
   email?: string;
   password?: string;
+  /**
+   * The account's main (legacy) role. Kept so older accounts and code keep
+   * working; who may enter which portal is decided by `roles`.
+   */
   role: "customer" | "admin" | "super_admin" | "order_manager" | "warehouse" | "pandit" | "support";
+  /**
+   * Every account type this one person holds, e.g. ["customer", "pandit"].
+   * Everybody is a customer. A Pandit and a staff member keep the same
+   * phone/email/login for the storefront, the Pandit Dashboard and the admin
+   * panel; see utils/roles.ts.
+   */
+  roles: Array<"customer" | "admin" | "super_admin" | "order_manager" | "warehouse" | "pandit" | "support">;
   // Fine-grained permissions for the Team & Roles system (additive on top of
   // `role`; super_admin implicitly has every permission regardless of this
   // list — see requirePermission() in rbac.middleware.ts). Only meaningful
@@ -41,6 +52,11 @@ const userSchema = new Schema<IUser>(
     email: { type: String, lowercase: true, trim: true, index: true, sparse: true, unique: true },
     password: { type: String, select: false },
     role: { type: String, enum: ["customer", "admin", "super_admin", "order_manager", "warehouse", "pandit", "support"], default: "customer" },
+    roles: {
+      type: [{ type: String, enum: ["customer", "admin", "super_admin", "order_manager", "warehouse", "pandit", "support"] }],
+      default: ["customer"],
+      index: true,
+    },
     permissions: [{ type: String }],
     roleTemplate: { type: Schema.Types.ObjectId, ref: "Role" },
     invitedBy: { type: Schema.Types.ObjectId, ref: "User" },
@@ -59,6 +75,16 @@ const userSchema = new Schema<IUser>(
   },
   { timestamps: true }
 );
+
+// Keep `roles` in step with `role`: everybody is a customer, and whatever is
+// set as the main role is also in the list. Roles are only ever taken away by
+// code that does so on purpose (see removeMember in team.service.ts).
+userSchema.pre("validate", function (next) {
+  const roles = new Set<string>(["customer", ...(this.roles ?? [])]);
+  if (this.role) roles.add(this.role);
+  this.roles = Array.from(roles) as IUser["roles"];
+  next();
+});
 
 // A Pandit's referred customers, newest first (Referrals page).
 userSchema.index({ referredBy: 1, referredAt: -1 }, { partialFilterExpression: { referredBy: { $exists: true } } });

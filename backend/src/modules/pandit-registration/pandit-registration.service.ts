@@ -26,8 +26,7 @@ const maskPhone = (phone: string) => `${phone.slice(0, 3)} ••••• •${
 
 /** The mobile number proven by this OTP token; only Indian numbers. */
 async function provenPhone(idToken: string) {
-  // The registration form runs on the Pandit Dashboard: Pandit tenant.
-  const { phone, firebaseUid } = await verifyOtpToken(idToken, "pandit");
+  const { phone, firebaseUid } = await verifyOtpToken(idToken);
   if (!INDIAN_MOBILE_RE.test(phone)) {
     throw new AppError("Please use an Indian mobile number (+91).", 400, [{ field: "phone", message: "Please use an Indian mobile number (+91)." }]);
   }
@@ -57,7 +56,10 @@ export async function submitApplication(input: ApplicationSubmitInput, photo?: {
   const current = await numberStatus(phone);
   if (current.status !== "new") throw numberStatusError(current);
 
-  if (input.email && (await User.exists({ email: input.email }))) {
+  // An email that already belongs to THIS number's own account is fine; only
+  // an email used by someone else's account is refused.
+  const emailOwner = input.email ? await User.findOne({ email: input.email }).select("phone").lean() : null;
+  if (emailOwner && emailOwner.phone !== phone) {
     const message = "This email address is already used by another Nitya Samagri account. Use a different one, or leave it empty.";
     throw new AppError(message, 409, [{ field: "email", message }]);
   }

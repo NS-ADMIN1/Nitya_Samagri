@@ -23,6 +23,8 @@ import { decryptSecret, encryptSecret } from "../../utils/crypto";
 import { escapeRegex } from "../../utils/escapeRegex";
 import { logger } from "../../utils/logger";
 import { revokeSessions } from "../auth/auth.service";
+import { maskEmail } from "../auth/auth.rules";
+import { hasRole, roleFilter, withRoles } from "../../utils/roles";
 import { balancesFor } from "../pandit/ledger.service";
 import { notifyPandit, notifyPandits } from "../pandit/notification.service";
 import { formatPanditCode, maskUpi, PAN_RE, payoutMethodLabel } from "../pandit/pandit.rules";
@@ -45,7 +47,7 @@ const isDuplicateKey = (err: unknown) => (err as { code?: number })?.code === 11
 async function loadPandit(userId: string) {
   if (!Types.ObjectId.isValid(userId)) throw new AppError("Pandit not found", 404);
   const [user, profile] = await Promise.all([User.findById(userId), PanditProfile.findOne({ userId })]);
-  if (!user || user.role !== "pandit" || !profile?.panditCode) throw new AppError("Pandit not found", 404);
+  if (!user || !hasRole(user, "pandit") || !profile?.panditCode) throw new AppError("Pandit not found", 404);
   return { user, profile };
 }
 
@@ -78,7 +80,9 @@ export async function listPandits(q: PanditListQuery) {
   if (q.status) filter.partnerStatus = q.status;
   if (q.q?.trim()) {
     const re = { $regex: escapeRegex(q.q.trim()), $options: "i" };
-    const users = await User.find({ role: "pandit", $or: [{ name: re }, { phone: re }, { email: re }] }).select("_id").lean();
+    const users = await User.find({ $and: [roleFilter("pandit"), { $or: [{ name: re }, { phone: re }, { email: re }] }] })
+      .select("_id")
+      .lean();
     filter.$or = [{ userId: { $in: users.map((u) => u._id) } }, { panditCode: re }];
   }
 
@@ -137,8 +141,9 @@ export async function listPandits(q: PanditListQuery) {
 }
 
 /**
- * Add a Pandit partner. A mobile number already used by a customer or staff
- * account can't be used; a Pandit made earlier from the Team page gets their
+ * Add a Pandit partner. A mobile number that already belongs to a customer or
+ * staff account is fine: the same person simply gains the Pandit role, and
+ * keeps their one login. A Pandit made earlier from the Team page gets their
  * partner profile here. The Pandit signs in at the Pandit Dashboard with an
  * OTP to this mobile number.
  */
@@ -147,14 +152,22 @@ export async function createPandit(input: PanditCreateInput, actorId: string) {
   const email = input.email?.toLowerCase() || undefined;
 
   let user = await User.findOne({ phone: input.phone });
-  if (user && user.role !== "pandit") {
-    throw new AppError("This mobile number already has a customer or staff account. Please use another number.", 409);
+  if (user && user.status === "blocked") {
+    throw new AppError("The account with this mobile number is blocked, so it can't be made a Pandit partner.", 409);
   }
   if (user && (await PanditProfile.exists({ userId: user._id, panditCode: { $exists: true } }))) {
     throw new AppError("This mobile number is already a Pandit partner.", 409);
   }
   if (email && (await User.exists({ email, ...(user ? { _id: { $ne: user._id } } : {}) }))) {
     throw new AppError("This email address is already used by another account.", 409);
+  }
+  // An existing account keeps its own email: it is also their login on the
+  // other portals, so it is never swapped for the one typed here.
+  if (user?.email && email && user.email !== email) {
+    throw new AppError(
+      `This mobile number already has an account with the email ${maskEmail(user.email)}. Leave the email empty or use that one.`,
+      409
+    );
   }
 
   if (!user) {
@@ -164,17 +177,20 @@ export async function createPandit(input: PanditCreateInput, actorId: string) {
       email,
       emailVerified: Boolean(email), // entered by the team
       role: "pandit",
+      roles: ["customer", "pandit"],
       permissions: [],
       isVerified: false, // proven by the Pandit's first OTP sign-in
       status: "active",
       invitedBy: oid(actorId),
     });
   } else {
-    user.name = input.name;
-    if (email) {
+    // A customer's or staff member's own name is kept; only a placeholder is replaced.
+    if (hasRole(user, "pandit") || !user.name || user.name === "New User") user.name = input.name;
+    if (email && !user.email) {
       user.email = email;
       user.emailVerified = true;
     }
+    user.roles = withRoles(user, ["pandit"]) as typeof user.roles;
     await user.save();
   }
 

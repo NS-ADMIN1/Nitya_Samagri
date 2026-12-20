@@ -89,19 +89,19 @@ export const refresh = asyncHandler(async (req: Request, res: Response) => {
 
 // POST /api/v1/auth/logout
 export const logout = asyncHandler(async (req: Request, res: Response) => {
-  await authService.logout(req.user!.userId);
+  await authService.logout(req.user!.userId, req.user!.role);
   res.json({ success: true, message: "Logged out successfully" });
 });
 
 // GET /api/v1/auth/me
 export const me = asyncHandler(async (req: Request, res: Response) => {
-  const user = await authService.getProfile(req.user!.userId);
+  const user = await authService.getProfile(req.user!.userId, req.user!.role);
   res.json({ success: true, data: { user } });
 });
 
 // PATCH /api/v1/auth/me
 export const updateMe = asyncHandler(async (req: Request, res: Response) => {
-  const user = await authService.updateProfile(req.user!.userId, req.body);
+  const user = await authService.updateProfile(req.user!.userId, req.body, req.user!.role);
   res.json({ success: true, data: { user } });
 });
 
@@ -113,6 +113,6 @@ export const sendMyEmailCode = asyncHandler(async (req: Request, res: Response) 
 
 // POST /api/v1/auth/me/email/verify
 export const verifyMyEmail = asyncHandler(async (req: Request, res: Response) => {
-  const user = await authService.confirmEmailChange(req.user!.userId, req.body);
+  const user = await authService.confirmEmailChange(req.user!.userId, req.body, req.user!.role);
   res.json({ success: true, message: "Your email is confirmed.", data: { user } });
 });

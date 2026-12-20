@@ -111,19 +111,6 @@ const EnvSchema = z.object({
   FIREBASE_PROJECT_ID: z.string().min(1, "FIREBASE_PROJECT_ID is required for OTP auth"),
   FIREBASE_CLIENT_EMAIL: z.string().min(1, "FIREBASE_CLIENT_EMAIL is required for OTP auth"),
   FIREBASE_PRIVATE_KEY: z.string().min(1, "FIREBASE_PRIVATE_KEY is required for OTP auth"),
-
-  // Identity Platform tenants (see firebase.tenants.ts). Each sign-in door
-  // accepts a phone OTP only from its own tenant: WEBSITE = customers,
-  // PANDIT = Pandit Dashboard + registration form, ADMIN = all staff.
-  FIREBASE_TENANT_WEBSITE: z.string().min(1, "FIREBASE_TENANT_WEBSITE is required for OTP auth"),
-  FIREBASE_TENANT_PANDIT: z.string().min(1, "FIREBASE_TENANT_PANDIT is required for OTP auth"),
-  FIREBASE_TENANT_ADMIN: z.string().min(1, "FIREBASE_TENANT_ADMIN is required for OTP auth"),
-  // Changeover only: "true" also accepts old tokens that name no tenant.
-  // Parsed as text, not z.coerce.boolean(), which would read "false" as true.
-  FIREBASE_ACCEPT_PROJECT_TOKENS: z
-    .string()
-    .optional()
-    .transform((v) => (v ?? "").trim().toLowerCase() === "true"),
 });
 
 type Env = z.infer<typeof EnvSchema>;

@@ -46,7 +46,6 @@ describe("why a number can't apply", () => {
 
   it("gives each state its own code for the Pandit Dashboard", () => {
     expect(numberStatusError({ status: "partner" }).code).toBe("already_partner");
-    expect(numberStatusError({ status: "other_account" }).code).toBe("number_in_use");
     expect(numberStatusError({ status: "pending", appliedAt }).code).toBe("application_pending");
     expect(numberStatusError({ status: "declined", appliedAt }).code).toBe("application_declined");
   });

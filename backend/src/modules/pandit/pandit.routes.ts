@@ -14,6 +14,7 @@ import { User } from "../../database/models/User";
 import { authenticate } from "../../middlewares/auth.middleware";
 import { validate } from "../../middlewares/validate.middleware";
 import { AppError } from "../../utils/AppError";
+import { hasRole } from "../../utils/roles";
 import * as pandit from "./pandit.controller";
 import {
   BankAccountSchema,
@@ -45,8 +46,8 @@ async function activePandit(req: Request, _res: Response, next: NextFunction) {
   try {
     if (!req.user) return next(new AppError("Authentication required", 401));
     if (req.user.role !== "pandit") return next(new AppError("This page is for Nitya Samagri Pandit partners.", 403));
-    const user = await User.findById(req.user.userId).select("role status").lean();
-    if (!user || user.role !== "pandit" || user.status !== "active") {
+    const user = await User.findById(req.user.userId).select("role roles status").lean();
+    if (!user || !hasRole(user, "pandit") || user.status !== "active") {
       return next(new AppError("This Pandit account has been blocked. Please contact Nitya Samagri.", 403));
     }
     next();

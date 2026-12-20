@@ -3,9 +3,14 @@
 // Sign-up, login (phone OTP or emailed code — there is no password login),
 // sessions and the signed-in person's own profile.
 //
+// One person is one account, which may hold several roles (User.roles): a
+// customer, a Pandit partner and/or a staff member. Each portal checks that
+// the account holds ITS role, and the session it issues carries that role, so
+// the storefront session is always "customer", the Pandit Dashboard session
+// "pandit" and the admin panel session the person's staff role.
+//
 // Staff (admin panel) sign in with an emailed code sent to an
 // @nityasamagri.in / @adminns.in address, or with a Firebase phone OTP.
-// Staff never sign in on the storefront, and customers never on the admin panel.
 //
 // Pandit partners sign in to the Pandit Dashboard the same way — an emailed
 // code (to a verified email) or a phone OTP — and only accounts the team
@@ -15,8 +20,10 @@
 // to the new account by attachReferral (modules/pandit/referral.service.ts).
 //
 // Sessions: a short-lived access token (15 min) plus a refresh token that
-// is also kept in Redis. Deleting the Redis copy (revokeSessions) is how a
-// person is signed out — by logging out, or by being blocked.
+// is also kept in Redis, one per role, so being signed in to the storefront
+// does not sign the same person out of the admin panel. Deleting the Redis
+// copy (revokeSessions) is how a person is signed out — by logging out, or by
+// being blocked.
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -30,6 +37,7 @@ import { sendEmail } from "../../integrations/mail";
 import { AppError } from "../../utils/AppError";
 import { logger } from "../../utils/logger";
 import { isStaffEmail } from "../../utils/validators";
+import { hasRole, isCustomerOnly, isStaffRole, rolesOf, staffRoleOf } from "../../utils/roles";
 import { attachReferral, ReferralInput } from "../pandit/referral.service";
 import { applicationSignInError } from "../pandit-registration/pandit-registration.rules";
 import { escapeHtml, maskEmail, profileEmailChange } from "./auth.rules";
@@ -44,12 +52,14 @@ import {
 const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
 const WELCOME_POINTS = 100;
 
-/** Roles that sign in to the admin panel (and so never on the storefront). */
-const STAFF_LOGIN_ROLES = ["admin", "super_admin", "order_manager", "warehouse", "support"];
+/** Every role a session can be for. */
+const SESSION_ROLES = ["customer", "pandit", "admin", "super_admin", "order_manager", "warehouse", "support"];
 
-const isStaffRole = (role: string) => STAFF_LOGIN_ROLES.includes(role);
+const rolesList = (user: { role?: string | null; roles?: string[] | null }) => rolesOf(user);
 
-const refreshKey = (userId: string) => `refresh:${userId}`;
+const refreshKey = (userId: string, role: string) => `refresh:${userId}:${role}`;
+/** The one key used before sessions were kept per role; still read so nobody is signed out by the upgrade. */
+const legacyRefreshKey = (userId: string) => `refresh:${userId}`;
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
 
@@ -61,20 +71,24 @@ async function startSession(userId: string, role: string) {
   const refreshToken = jwt.sign({ userId, role, type: "refresh" }, env.JWT_REFRESH_SECRET, {
     expiresIn: env.JWT_REFRESH_EXPIRES_IN as jwt.SignOptions["expiresIn"],
   });
-  await redis.setex(refreshKey(userId), REFRESH_TTL_SECONDS, refreshToken);
+  await redis.setex(refreshKey(userId, role), REFRESH_TTL_SECONDS, refreshToken);
   return { accessToken, refreshToken };
 }
 
 /**
- * Sign a person out everywhere: their refresh token stops working at once,
- * and their current access token runs out within 15 minutes.
+ * Sign a person out: their refresh token stops working at once, and their
+ * current access token runs out within 15 minutes. With a `role`, only that
+ * portal's session ends (logging out of the storefront); without one, every
+ * session of the account ends (blocked, or "sign out other devices").
  */
-export async function revokeSessions(userId: string): Promise<void> {
-  await redis.del(refreshKey(userId));
+export async function revokeSessions(userId: string, role?: string): Promise<void> {
+  const keys = role ? [refreshKey(userId, role)] : SESSION_ROLES.map((r) => refreshKey(userId, r));
+  await redis.del(...keys, legacyRefreshKey(userId));
 }
 
-function publicUser(user: IUser) {
-  return { id: user._id, name: user.name, phone: user.phone, email: user.email, role: user.role };
+/** The person as the signed-in portal sees them: `role` is the session's role. */
+function publicUser(user: IUser, role: string) {
+  return { id: user._id, name: user.name, phone: user.phone, email: user.email, role, roles: user.roles };
 }
 
 // ── Email code (sign-up) ──────────────────────────────────────────────────────
@@ -234,7 +248,7 @@ export async function verifyEmailCode({ email, code }: EmailOtpVerifyInput) {
  *
  * Only a PROVEN email can log in. An email typed into a profile but never
  * verified could belong to someone else, and must not open that account.
- * Staff accounts never log in this way: they sign in on the admin panel.
+ * A staff member or Pandit who is also a customer logs in here as a customer.
  */
 export async function loginWithEmailCode({ email, code }: EmailOtpVerifyInput) {
   await checkEmailCode(email, code);
@@ -244,9 +258,6 @@ export async function loginWithEmailCode({ email, code }: EmailOtpVerifyInput) {
     return { isNewUser: true as const, emailToken: issueEmailProof(email) };
   }
 
-  if (user.role !== "customer") {
-    throw new AppError("Staff accounts log in on the admin panel.", 403);
-  }
   if (user.status === "blocked") throw new AppError("Account has been blocked. Contact support.", 403);
   if (!user.emailVerified) {
     throw new AppError(
@@ -258,8 +269,9 @@ export async function loginWithEmailCode({ email, code }: EmailOtpVerifyInput) {
   user.lastLoginAt = new Date();
   await user.save();
 
-  const tokens = await startSession(String(user._id), user.role);
-  return { user: publicUser(user), ...tokens, isNewUser: false as const };
+  // The storefront session is always a customer session, whatever else this person is.
+  const tokens = await startSession(String(user._id), "customer");
+  return { user: publicUser(user, "customer"), ...tokens, isNewUser: false as const };
 }
 
 /** The email address an emailToken proves, or an error if it is not valid. */
@@ -288,7 +300,7 @@ export async function register(input: RegisterInput) {
 
   let phoneProof: { firebaseUid: string } | null = null;
   if (idToken) {
-    const otp = await verifyOtpToken(idToken, "website");
+    const otp = await verifyOtpToken(idToken);
     if (otp.phone !== phone) throw new AppError("The verified phone number does not match", 400);
     phoneProof = { firebaseUid: otp.firebaseUid };
   }
@@ -315,6 +327,7 @@ export async function register(input: RegisterInput) {
     // No password = an OTP-only account (the storefront no longer asks for one).
     password: password ? await bcrypt.hash(password, 12) : undefined,
     role: "customer",
+    roles: ["customer"],
     // isVerified stays about the phone: an email-verified account whose
     // number was never proven still has its password cleared by the real
     // owner's first OTP login (see loginWithOtp).
@@ -325,8 +338,8 @@ export async function register(input: RegisterInput) {
   });
   await attachReferral(user._id, input.referral);
 
-  const tokens = await startSession(String(user._id), user.role);
-  return { user: publicUser(user), ...tokens };
+  const tokens = await startSession(String(user._id), "customer");
+  return { user: publicUser(user, "customer"), ...tokens };
 }
 
 // ── Staff login (admin panel) ─────────────────────────────────────────────────
@@ -337,7 +350,7 @@ export async function register(input: RegisterInput) {
 /** The staff account (any status) with this email or phone, or null. */
 async function findStaff(query: { email: string } | { phone: string }) {
   const user = await User.findOne(query);
-  if (!user || !isStaffRole(user.role)) return null;
+  if (!user || !staffRoleOf(user)) return null;
   return user;
 }
 
@@ -345,8 +358,10 @@ async function startStaffSession(user: IUser) {
   if (user.status !== "active") throw new AppError("This staff account has been blocked. Contact your Super Admin.", 403);
   user.lastLoginAt = new Date();
   await user.save();
-  const tokens = await startSession(String(user._id), user.role);
-  return { user: publicUser(user), ...tokens };
+  // The admin-panel session carries the person's staff role.
+  const staffRole = staffRoleOf(user)!;
+  const tokens = await startSession(String(user._id), staffRole);
+  return { user: publicUser(user, staffRole), ...tokens };
 }
 
 /**
@@ -382,8 +397,7 @@ export async function loginStaffWithEmailCode({ email, code }: StaffEmailCodeVer
  * phone-OTP token. The number must belong to an existing staff account.
  */
 export async function loginStaffWithOtp(idToken: string) {
-  // Every staff role, Super Admin included, signs in through the Admin tenant.
-  const { phone, firebaseUid } = await verifyOtpToken(idToken, "admin");
+  const { phone, firebaseUid } = await verifyOtpToken(idToken);
 
   const staff = await findStaff({ phone });
   if (!staff) throw new AppError("This mobile number is not registered for admin panel access.", 403);
@@ -402,7 +416,7 @@ export async function loginStaffWithOtp(idToken: string) {
 /** The Pandit account (any status) with this email or phone, or null. */
 async function findPandit(query: { email: string } | { phone: string }) {
   const user = await User.findOne(query);
-  if (!user || user.role !== "pandit") return null;
+  if (!user || !hasRole(user, "pandit")) return null;
   return user;
 }
 
@@ -417,8 +431,8 @@ async function startPanditSession(user: IUser) {
 
   user.lastLoginAt = new Date();
   await user.save();
-  const tokens = await startSession(String(user._id), user.role);
-  return { user: { ...publicUser(user), panditCode: profile.panditCode }, ...tokens };
+  const tokens = await startSession(String(user._id), "pandit");
+  return { user: { ...publicUser(user, "pandit"), panditCode: profile.panditCode }, ...tokens };
 }
 
 /**
@@ -453,7 +467,7 @@ export async function loginPanditWithEmailCode({ email, code }: PanditEmailCodeV
  * token. The number must belong to an existing Pandit account.
  */
 export async function loginPanditWithOtp(idToken: string) {
-  const { phone, firebaseUid } = await verifyOtpToken(idToken, "pandit");
+  const { phone, firebaseUid } = await verifyOtpToken(idToken);
 
   const pandit = await findPandit({ phone });
   if (!pandit) {
@@ -480,7 +494,7 @@ export async function loginPanditWithOtp(idToken: string) {
  * therefore removes it, and the account continues with OTP login.
  */
 export async function loginWithOtp(idToken: string, referral?: ReferralInput) {
-  const { phone, firebaseUid } = await verifyOtpToken(idToken, "website");
+  const { phone, firebaseUid } = await verifyOtpToken(idToken);
 
   let user = await User.findOne({ phone }).select("+password");
   const isNewUser = !user;
@@ -490,14 +504,15 @@ export async function loginWithOtp(idToken: string, referral?: ReferralInput) {
       phone,
       firebaseUid,
       role: "customer",
+      roles: ["customer"],
       isVerified: true,
       loyaltyPoints: WELCOME_POINTS,
       name: "New User",
     });
     await attachReferral(user._id, referral);
   } else {
-    // Staff sign in on the admin panel only — a storefront token must never carry a staff role.
-    if (isStaffRole(user.role)) throw new AppError("Staff accounts sign in on the admin panel.", 403);
+    // A staff member or Pandit signs in here as a customer: the session below
+    // always carries the "customer" role, never a staff role.
     if (user.status === "blocked") throw new AppError("Account has been blocked. Contact support.", 403);
 
     if (!user.isVerified && user.password) user.password = undefined;
@@ -507,9 +522,9 @@ export async function loginWithOtp(idToken: string, referral?: ReferralInput) {
     await user.save();
   }
 
-  const tokens = await startSession(String(user._id), user.role);
+  const tokens = await startSession(String(user._id), "customer");
   return {
-    user: { id: user._id, name: user.name, phone: user.phone, role: user.role },
+    user: { id: user._id, name: user.name, phone: user.phone, role: "customer", roles: user.roles },
     ...tokens,
     isNewUser,
   };
@@ -518,61 +533,92 @@ export async function loginWithOtp(idToken: string, referral?: ReferralInput) {
 // ── Refresh / logout ──────────────────────────────────────────────────────────
 
 /**
+ * The role a person's session should carry now, for the portal they are
+ * signed in to (`wanted` is the role in their old token), or null when the
+ * account no longer holds it. A staff member's current staff role is used,
+ * so a role changed by the Super Admin is picked up.
+ */
+function currentSessionRole(
+  user: { role?: string | null; roles?: string[] | null },
+  wanted: string
+): string | null {
+  if (wanted === "customer") return "customer";
+  if (isStaffRole(wanted)) return staffRoleOf(user) ?? null;
+  return hasRole(user, wanted) ? wanted : null;
+}
+
+/**
  * Swap a refresh token for a new pair. The person is looked up again each
- * time, so a blocked account cannot renew, and a changed role is picked up.
+ * time, so a blocked account cannot renew, and a changed or removed role is
+ * picked up. The new pair is for the same portal (role) as the old one.
  */
 export async function refresh(refreshToken: string) {
-  let decoded: { userId: string; type?: string };
+  let decoded: { userId: string; role?: string; type?: string };
   try {
     decoded = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET, { algorithms: ["HS256"] }) as typeof decoded;
   } catch {
     throw new AppError("Invalid or expired refresh token", 401);
   }
-  if (decoded.type !== "refresh") throw new AppError("Invalid or expired refresh token", 401);
+  if (decoded.type !== "refresh" || !decoded.role) throw new AppError("Invalid or expired refresh token", 401);
 
-  const stored = await redis.get(refreshKey(decoded.userId));
+  // Tokens issued before sessions were kept per role are still in the old place.
+  const stored =
+    (await redis.get(refreshKey(decoded.userId, decoded.role))) ?? (await redis.get(legacyRefreshKey(decoded.userId)));
   if (!stored || stored !== refreshToken) throw new AppError("Refresh token revoked", 401);
 
-  const user = await User.findById(decoded.userId).select("role status").lean();
+  const user = await User.findById(decoded.userId).select("role roles status").lean();
   if (!user || user.status !== "active") {
     await revokeSessions(decoded.userId);
     throw new AppError("Account is not active", 401);
   }
 
-  return startSession(decoded.userId, user.role);
+  const role = currentSessionRole(user, decoded.role);
+  if (!role) {
+    await revokeSessions(decoded.userId, decoded.role);
+    throw new AppError("This account no longer has access here.", 401);
+  }
+  if (role !== decoded.role) await revokeSessions(decoded.userId, decoded.role);
+
+  return startSession(decoded.userId, role);
 }
 
-export function logout(userId: string) {
-  return revokeSessions(userId);
+/** Sign out of one portal (the role in the person's token). */
+export function logout(userId: string, role?: string) {
+  return revokeSessions(userId, role);
 }
 
 /**
- * "Sign out other devices": every existing session ends and the device that
- * asked gets a fresh one, which it must save in place of its old tokens.
+ * "Sign out other devices": every existing session of this portal ends and
+ * the device that asked gets a fresh one, which it must save in place of its
+ * old tokens.
  */
-export async function renewSession(userId: string) {
-  const user = await User.findById(userId).select("role status").lean();
+export async function renewSession(userId: string, role: string) {
+  const user = await User.findById(userId).select("role roles status").lean();
   if (!user || user.status !== "active") throw new AppError("Account is not active", 401);
-  await revokeSessions(userId);
-  return startSession(userId, user.role);
+  const sessionRole = currentSessionRole(user, role);
+  if (!sessionRole) throw new AppError("This account no longer has access here.", 401);
+  await revokeSessions(userId, role);
+  return startSession(userId, sessionRole);
 }
 
 // ── Own profile ───────────────────────────────────────────────────────────────
 
 const PROFILE_FIELDS =
-  "name phone email emailVerified role isVerified loyaltyPoints loyaltyTier createdAt lastLoginAt permissions";
+  "name phone email emailVerified role roles isVerified loyaltyPoints loyaltyTier createdAt lastLoginAt permissions";
 
 // The return type is written out (as plain `object`) because the build also
 // writes type files, and TypeScript cannot write out the very long type it
 // would otherwise work out for a database record.
-export async function getProfile(userId: string): Promise<object> {
+export async function getProfile(userId: string, sessionRole?: string): Promise<object> {
   const user = await User.findById(userId).select(PROFILE_FIELDS).lean();
   if (!user) throw new AppError("User not found", 404);
 
-  // Staff get the permissions they actually hold, so the admin panel can
-  // show the right menu; customers have none.
-  const permissions = user.role === "customer" ? [] : effectivePermissions(user);
-  return { ...user, permissions };
+  // `role` is the portal's session role (a person who is staff and a customer
+  // is "customer" on the storefront). Staff get the permissions they actually
+  // hold, so the admin panel can show the right menu; everyone else has none.
+  const role = sessionRole ?? staffRoleOf(user) ?? user.role;
+  const permissions = isStaffRole(role) ? effectivePermissions({ role, permissions: user.permissions }) : [];
+  return { ...user, role, roles: rolesList(user), permissions };
 }
 
 const STAFF_EMAIL_FIXED = "A staff email can only be changed by the super admin";
@@ -586,7 +632,7 @@ const isDuplicateKey = (err: unknown) => (err as { code?: number } | null)?.code
  * profileEmailChange() in auth.rules.ts — and an address saved here is always
  * marked as not verified.
  */
-export async function updateProfile(userId: string, input: UpdateProfileInput): Promise<object> {
+export async function updateProfile(userId: string, input: UpdateProfileInput, sessionRole?: string): Promise<object> {
   const user = await User.findById(userId);
   if (!user) throw new AppError("User not found", 404);
 
@@ -597,7 +643,7 @@ export async function updateProfile(userId: string, input: UpdateProfileInput): 
     const change = profileEmailChange(user, email);
 
     if (change !== "same") {
-      if (user.role !== "customer") throw new AppError(STAFF_EMAIL_FIXED, 403);
+      if (!isCustomerOnly(user)) throw new AppError(STAFF_EMAIL_FIXED, 403);
       if (change === "needs_code") {
         const message = "To change your email, confirm the new address with the code we send to it.";
         throw new AppError(message, 400, [{ field: "email", message }]);
@@ -616,7 +662,7 @@ export async function updateProfile(userId: string, input: UpdateProfileInput): 
     if (isDuplicateKey(err)) throw new AppError("Email already registered", 409);
     throw err;
   }
-  return getProfile(userId);
+  return getProfile(userId, sessionRole);
 }
 
 // ── Changing or confirming a customer's email ────────────────────────────────
@@ -626,11 +672,11 @@ export async function updateProfile(userId: string, input: UpdateProfileInput): 
 //                                                  email, marked as verified
 // The same two calls confirm an email that was typed at sign-up but never proven.
 
-/** The signed-in customer, or an error for staff and Pandits (their email is their login). */
+/** The signed-in customer, or an error for a staff member or Pandit (their email is their login). */
 async function loadCustomer(userId: string) {
   const user = await User.findById(userId);
   if (!user) throw new AppError("User not found", 404);
-  if (user.role !== "customer") throw new AppError(STAFF_EMAIL_FIXED, 403);
+  if (!isCustomerOnly(user)) throw new AppError(STAFF_EMAIL_FIXED, 403);
   return user;
 }
 
@@ -645,7 +691,7 @@ export async function sendEmailChangeCode(userId: string, email: string): Promis
 }
 
 /** POST /auth/me/email/verify — the code proves the address; it becomes the account's verified email. */
-export async function confirmEmailChange(userId: string, { email, code }: EmailOtpVerifyInput): Promise<object> {
+export async function confirmEmailChange(userId: string, { email, code }: EmailOtpVerifyInput, sessionRole?: string): Promise<object> {
   const user = await loadCustomer(userId);
   await checkEmailCode(email, code, "change");
 
@@ -681,5 +727,5 @@ export async function confirmEmailChange(userId: string, { email, code }: EmailO
     );
   }
 
-  return getProfile(userId);
+  return getProfile(userId, sessionRole);
 }

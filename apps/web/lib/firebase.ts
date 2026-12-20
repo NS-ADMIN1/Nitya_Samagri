@@ -6,11 +6,10 @@
 // it with firebase-admin and issues our own JWT pair. See
 // backend/src/config/firebase.ts and backend/src/modules/auth/auth.routes.ts.
 //
-// Multi-tenancy (Identity Platform): the storefront signs customers in to
-// the "Website" tenant only, set by NEXT_PUBLIC_FIREBASE_TENANT_ID
-// (e.g. Website-5c19j). The backend accepts a customer token only from that
-// tenant. Without a tenant ID the sign-in would go to the project-level
-// user list instead, so this file refuses to send an OTP in that case.
+// One Firebase project, one user list: the storefront, the admin panel and the
+// Pandit Dashboard all sign in against the same project-level users. Which
+// portal a person may enter is decided by the roles on their account in our
+// backend, not by Firebase.
 
 import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
 import {
@@ -30,15 +29,8 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-/** The Identity Platform tenant customers sign in to (the "Website" tenant). */
-export const FIREBASE_TENANT_ID = process.env.NEXT_PUBLIC_FIREBASE_TENANT_ID || "";
-
-/** False when the build has no Firebase settings or no tenant, so the page can say so. */
-export const isFirebaseConfigured = !!(
-  firebaseConfig.apiKey &&
-  firebaseConfig.projectId &&
-  FIREBASE_TENANT_ID
-);
+/** False when the build has no Firebase settings, so the page can say so. */
+export const isFirebaseConfigured = !!(firebaseConfig.apiKey && firebaseConfig.projectId);
 
 function getFirebaseApp(): FirebaseApp {
   return getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -46,11 +38,9 @@ function getFirebaseApp(): FirebaseApp {
 
 export function getFirebaseAuth(): Auth {
   const auth = getAuth(getFirebaseApp());
-  // Must be set before reCAPTCHA or signInWithPhoneNumber runs, so the
-  // account is made in (and the ID token issued by) the Website tenant.
-  if (auth.tenantId !== FIREBASE_TENANT_ID) {
-    auth.tenantId = FIREBASE_TENANT_ID || null;
-  }
+  // The project-level user list: no tenant. Clears a tenant left over from the
+  // old per-portal setup, so a stale value can never send the OTP to a tenant.
+  if (auth.tenantId) auth.tenantId = null;
   return auth;
 }
 
@@ -89,8 +79,8 @@ export async function sendFirebaseOtp(
   if (!isFirebaseConfigured) {
     // Logged for whoever deploys; the login page shows its own message.
     console.error(
-      "Firebase phone login is not set up: NEXT_PUBLIC_FIREBASE_API_KEY, " +
-        "NEXT_PUBLIC_FIREBASE_PROJECT_ID and NEXT_PUBLIC_FIREBASE_TENANT_ID must be set at build time."
+      "Firebase phone login is not set up: NEXT_PUBLIC_FIREBASE_API_KEY " +
+        "and NEXT_PUBLIC_FIREBASE_PROJECT_ID must be set at build time."
     );
     throw new Error("Mobile OTP login is not available right now.");
   }

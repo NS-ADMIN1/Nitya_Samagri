@@ -32,7 +32,6 @@ Set these in `apps/web/.env.local`:
 | `NEXT_PUBLIC_WS_URL` | `/notifications` | Backend WebSocket, e.g. `ws://localhost:4000/ws` |
 | `NEXT_PUBLIC_RAZORPAY_KEY` | Online checkout | Razorpay **public** key id only — never the secret |
 | `NEXT_PUBLIC_FIREBASE_API_KEY` etc. (6 vars) | OTP login | From Firebase Console → Project settings → Your apps (web config) |
-| `NEXT_PUBLIC_FIREBASE_TENANT_ID` | OTP login | Identity Platform tenant for customers: the **Website** tenant (`Website-5c19j`). Without it, mobile OTP login is turned off |
 | `NEXT_PUBLIC_GA_ID` | Analytics | Optional |
 
 Without Firebase/Razorpay keys, Email-ID login and COD checkout still work — only mobile OTP login and online payment are blocked.
@@ -95,5 +94,3 @@ npm run start         # run a production build
 npm run lint          # next lint
 npm run type-check  # tsc --noEmit
 ```
-
-

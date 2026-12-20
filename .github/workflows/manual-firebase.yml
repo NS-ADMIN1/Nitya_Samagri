@@ -5,7 +5,7 @@ name: 🛠️ Manual · Firebase
 # mail says "Firebase Auth" failed.
 #
 # It tests the Firebase service-account keys the live API is using, with a
-# real login to Firebase, and that each Identity Platform tenant id exists. It only looks — nothing is changed, no key value
+# real login to Firebase. It only looks — nothing is changed, no key value
 # is printed and no user is listed.
 #
 # To change a key: edit backend/.env on the server, then restart the API
@@ -109,27 +109,6 @@ jobs:
             const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("no answer from Firebase in 20 seconds")), 20000));
             await Promise.race([app.auth().listUsers(1), timeout]);
             ok("Login to Firebase", "keys accepted — OTP login can be verified");
-
-            // Identity Platform tenants: each sign-in accepts an OTP only
-            // from its own tenant, so each id in backend/.env must exist.
-            console.log("\nTENANTS (Identity Platform)");
-            const tenants = {
-              FIREBASE_TENANT_WEBSITE: process.env.FIREBASE_TENANT_WEBSITE,
-              FIREBASE_TENANT_PANDIT:  process.env.FIREBASE_TENANT_PANDIT,
-              FIREBASE_TENANT_ADMIN:   process.env.FIREBASE_TENANT_ADMIN,
-            };
-            for (const [name, id] of Object.entries(tenants)) {
-              if (!id) { bad(name, "not set in backend/.env"); continue; }
-              try {
-                const tenant = await Promise.race([app.auth().tenantManager().getTenant(id), timeout]);
-                ok(name, `${id} found ("${tenant.displayName || id}")`);
-              } catch (e) {
-                bad(name, `${id}: ${e.code || e.message}`);
-              }
-            }
-            info("Changeover", process.env.FIREBASE_ACCEPT_PROJECT_TOKENS === "true"
-              ? "ON — old tokens without a tenant are still accepted; turn off once all sites are redeployed"
-              : "off — only tenant tokens are accepted");
           }
 
           check()

@@ -18,7 +18,6 @@ import { AppError } from "../../utils/AppError";
 export type NumberStatus =
   | { status: "new" }
   | { status: "partner" }
-  | { status: "other_account" }
   | { status: "pending"; appliedAt: Date }
   | { status: "declined"; appliedAt: Date; reason?: string };
 
@@ -27,9 +26,10 @@ export const INDIAN_MOBILE_RE = /^\+91[6-9]\d{9}$/;
 
 /** Where this mobile number stands. `phone` is +91XXXXXXXXXX. */
 export async function numberStatus(phone: string): Promise<NumberStatus> {
-  const user = await User.findOne({ phone }).select("role").lean();
+  // A number that already has a customer or staff account may apply: the same
+  // person gains the Pandit role when the team approves, and keeps one login.
+  const user = await User.findOne({ phone }).select("_id").lean();
   if (user) {
-    if (user.role !== "pandit") return { status: "other_account" };
     if (await PanditProfile.exists({ userId: user._id, panditCode: { $exists: true } })) return { status: "partner" };
     // A Pandit made earlier from the Team page, without a partner profile yet:
     // the team's "Add Pandit" accepts this number, so registration does too.
@@ -65,13 +65,6 @@ export function numberStatusError(s: NumberStatus): AppError {
         undefined,
         "application_declined",
         { appliedAt: s.appliedAt.toISOString(), ...(s.reason ? { reason: s.reason } : {}) }
-      );
-    case "other_account":
-      return new AppError(
-        "This mobile number already has a Nitya Samagri customer or staff account, so it can't be used for a Pandit partner account. Please use another number or contact Nitya Samagri.",
-        409,
-        undefined,
-        "number_in_use"
       );
     default:
       return new AppError("This mobile number can't be used to apply.", 409);

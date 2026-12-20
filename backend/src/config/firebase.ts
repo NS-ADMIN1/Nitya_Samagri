@@ -5,15 +5,14 @@
 // verifies the ID token the client gets back) and available for push
 // notifications later. Required in all environments — see env.ts.
 //
-// Multi-tenancy (Identity Platform): customers, Pandits and staff sign in to
-// separate tenants of the same project. Every caller of verifyOtpToken names
-// the tenant its route expects, and a token from any other tenant is refused.
+// One Firebase project, one user list: customers, Pandits and staff all sign
+// in against the project-level user list. Which portal a person may enter is
+// decided by the roles on their account (see auth.service.ts), not by Firebase.
 
 import admin from "firebase-admin";
 import { env } from "./env";
 import { logger } from "../utils/logger";
 import { AppError } from "../utils/AppError";
-import { tenantIdFor, tokenCheckFor, type OtpTenant } from "./firebase.tenants";
 
 export const firebaseAdmin = admin.initializeApp({
   credential: admin.credential.cert({
@@ -43,13 +42,12 @@ if (serviceAccountProject && serviceAccountProject !== env.FIREBASE_PROJECT_ID) 
  * issued it, and whether the server clock disagrees with its times).
  * Never trust these values for anything else.
  */
-function peekTokenClaims(idToken: string): { aud?: string; iss?: string; iat?: number; exp?: number; tenant?: string } {
+function peekTokenClaims(idToken: string): { aud?: string; iss?: string; iat?: number; exp?: number } {
   try {
     const payload = idToken.split(".")[1];
     if (!payload) return {};
     const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    const tenant = typeof claims.firebase?.tenant === "string" ? claims.firebase.tenant : undefined;
-    return { aud: claims.aud, iss: claims.iss, iat: claims.iat, exp: claims.exp, tenant };
+    return { aud: claims.aud, iss: claims.iss, iat: claims.iat, exp: claims.exp };
   } catch {
     return {};
   }
@@ -58,39 +56,16 @@ function peekTokenClaims(idToken: string): { aud?: string; iss?: string; iat?: n
 /**
  * Verifies a Firebase phone-auth ID token (sent by the client after the
  * user completes OTP verification) and returns the verified phone number.
- * `tenant` is the sign-in door the token was sent to; the token must come
- * from that door's Identity Platform tenant (see firebase.tenants.ts).
- * Throws AppError(401) on any invalid/expired/wrong-tenant token, and logs
- * the real reason so the cause can be found from the server logs.
+ * Throws AppError(401) on any invalid or expired token, and logs the real
+ * reason so the cause can be found from the server logs.
  */
-export async function verifyOtpToken(
-  idToken: string,
-  tenant: OtpTenant
-): Promise<{ phone: string; firebaseUid: string }> {
-  const expectedTenantId = tenantIdFor(tenant, env);
-  const tokenTenant = peekTokenClaims(idToken).tenant;
-  const check = tokenCheckFor(tokenTenant, expectedTenantId, env.FIREBASE_ACCEPT_PROJECT_TOKENS);
-
-  if (check === "reject") {
-    logger.warn("Firebase ID token from the wrong tenant refused", {
-      door: tenant,
-      expectedTenant: expectedTenantId,
-      tokenTenant: tokenTenant ?? "(none: project-level user list)",
-    });
-    throw new AppError("Invalid or expired OTP token", 401);
-  }
-
+export async function verifyOtpToken(idToken: string): Promise<{ phone: string; firebaseUid: string }> {
   try {
-    const decoded =
-      check === "tenant"
-        ? await admin.auth().tenantManager().authForTenant(expectedTenantId).verifyIdToken(idToken)
-        : await admin.auth().verifyIdToken(idToken);
-    // A project-level check must really be a token with no tenant.
-    if (check === "project" && decoded.firebase?.tenant) {
+    const decoded = await admin.auth().verifyIdToken(idToken);
+    // Tenant tokens (from the retired Identity Platform tenants) are not accepted.
+    if (decoded.firebase?.tenant) {
+      logger.warn("Firebase ID token from a retired tenant refused", { tokenTenant: decoded.firebase.tenant });
       throw new AppError("Invalid or expired OTP token", 401);
-    }
-    if (check === "project") {
-      logger.info(`Phone OTP accepted from the project-level user list (changeover) at the ${tenant} door.`);
     }
     if (!decoded.phone_number) {
       throw new AppError("Token has no verified phone number", 401);
@@ -104,9 +79,6 @@ export async function verifyOtpToken(
     const projectMismatch = !!claims.aud && claims.aud !== env.FIREBASE_PROJECT_ID;
 
     logger.warn("Firebase ID token rejected", {
-      door: tenant,
-      expectedTenant: expectedTenantId,
-      tokenTenant: claims.tenant,
       firebaseCode: (err as { code?: string })?.code,
       firebaseMessage: (err as Error)?.message,
       tokenProject: claims.aud,

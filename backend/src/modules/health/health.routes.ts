@@ -31,6 +31,7 @@ import Razorpay from "razorpay";
 import { redis } from "../../config/redis";
 import { NOT_A_REPLICA_SET, supportsTransactions } from "../../config/database";
 import { env } from "../../config/env";
+import { hasRole, isStaffRole } from "../../utils/roles";
 import { firebaseAdmin } from "../../config/firebase";
 import { effectivePermissions } from "../../config/permissions";
 import { User } from "../../database/models/User";
@@ -111,18 +112,9 @@ async function checkFirebase(): Promise<CheckResult> {
   const checkedAt = new Date().toISOString();
   try {
     const { ms } = await timed(async () => {
-      // getTenant() is a real authenticated call to the Firebase Admin
-      // API — cheap, read-only, and proves the service-account creds and
-      // project ID work, and that each configured tenant id exists.
-      const tenants = firebaseAdmin.auth().tenantManager();
-      await withTimeout(
-        Promise.all(
-          [env.FIREBASE_TENANT_WEBSITE, env.FIREBASE_TENANT_PANDIT, env.FIREBASE_TENANT_ADMIN].map((id) =>
-            tenants.getTenant(id)
-          )
-        ),
-        5000
-      );
+      // listUsers(1) is a real authenticated, read-only call to the Firebase
+      // Admin API — it proves the service-account credentials and project ID work.
+      await withTimeout(firebaseAdmin.auth().listUsers(1), 5000);
     });
     return { name: "firebase", status: "ok", critical: true, latencyMs: ms, checkedAt };
   } catch (err) {
@@ -172,18 +164,23 @@ async function assertMaySeeHealth(req: Request): Promise<void> {
     throw new AppError("Sign in to the admin panel to see the system health check.", 401);
   }
   let userId: string;
+  let sessionRole: string;
   try {
-    const decoded = jwt.verify(header.split(" ")[1], env.JWT_SECRET, { algorithms: ["HS256"] }) as { userId: string };
+    const decoded = jwt.verify(header.split(" ")[1], env.JWT_SECRET, { algorithms: ["HS256"] }) as { userId: string; role?: string };
     userId = decoded.userId;
+    sessionRole = decoded.role ?? "";
   } catch {
     throw new AppError("Invalid or expired token", 401);
   }
 
   // Same rule as requirePermission(): read from the database on each request,
   // so a removed permission or a blocked member is stopped straight away.
-  const user = await User.findById(userId).select("role permissions status").lean();
-  if (!user || user.status !== "active" || user.role === "customer") throw new AppError("Access denied", 403);
-  if (!effectivePermissions(user).includes(HEALTH_PERMISSION)) {
+  const user = await User.findById(userId).select("role roles permissions status").lean();
+  // The token must be an admin-panel (staff) session the account still holds.
+  if (!user || user.status !== "active" || !isStaffRole(sessionRole) || !hasRole(user, sessionRole)) {
+    throw new AppError("Access denied", 403);
+  }
+  if (!effectivePermissions({ role: sessionRole, permissions: user.permissions }).includes(HEALTH_PERMISSION)) {
     throw new AppError(`Access denied. Missing permission: ${HEALTH_PERMISSION}`, 403);
   }
 }

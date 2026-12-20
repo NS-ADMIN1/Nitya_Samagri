@@ -18,6 +18,7 @@ import { PanditProfile } from "../../database/models/PanditProfile";
 import { ReferralScan } from "../../database/models/ReferralScan";
 import { User } from "../../database/models/User";
 import { logger } from "../../utils/logger";
+import { roleFilter } from "../../utils/roles";
 import { notifyPandit } from "./notification.service";
 import { istParts, normalizePanditCode } from "./pandit.rules";
 import { getProgram } from "./program.service";
@@ -42,7 +43,7 @@ export async function findActivePandit(code: string) {
   const profile = await PanditProfile.findOne({ panditCode, partnerStatus: "active" }).select("userId panditCode").lean();
   if (!profile) return null;
 
-  const user = await User.findOne({ _id: profile.userId, role: "pandit", status: "active" }).select("name").lean();
+  const user = await User.findOne({ _id: profile.userId, status: "active", ...roleFilter("pandit") }).select("name").lean();
   if (!user) return null;
 
   return { userId: profile.userId as Types.ObjectId, panditCode: profile.panditCode as string, name: user.name };

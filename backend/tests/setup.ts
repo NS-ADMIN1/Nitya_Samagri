@@ -16,9 +16,6 @@ process.env.REDIS_HOST = process.env.REDIS_HOST || "localhost";
 process.env.REDIS_PORT = process.env.REDIS_PORT || "6379";
 process.env.FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "test-project";
 process.env.FIREBASE_CLIENT_EMAIL = process.env.FIREBASE_CLIENT_EMAIL || "test@test-project.iam.gserviceaccount.com";
-process.env.FIREBASE_TENANT_WEBSITE = process.env.FIREBASE_TENANT_WEBSITE || "test-website";
-process.env.FIREBASE_TENANT_PANDIT = process.env.FIREBASE_TENANT_PANDIT || "test-pandit";
-process.env.FIREBASE_TENANT_ADMIN = process.env.FIREBASE_TENANT_ADMIN || "test-admin";
 // firebase-admin checks that this is a real private key as soon as the app
 // loads (src/config/firebase.ts), so a placeholder makes every test that
 // imports app.ts fail before it runs. The GitHub workflow passes a throwaway

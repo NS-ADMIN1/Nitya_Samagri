@@ -46,7 +46,6 @@ Without the Firebase values, only email sign-in works.
 | `NEXT_PUBLIC_STORE_URL` | Storefront address (default `https://nityasamagri.in`) |
 | `NEXT_PUBLIC_APP_URL` | This portal's own address — live: `https://panditjins.in` |
 | `NEXT_PUBLIC_FIREBASE_*` | Firebase web config (same values as `apps/admin`) |
-| `NEXT_PUBLIC_FIREBASE_TENANT_ID` | Identity Platform tenant for Pandits: `Pandit-ye501`. Without it, mobile OTP sign-in is turned off |
 
 ## Scripts
 
