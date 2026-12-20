@@ -60,7 +60,7 @@ router.patch("/program", payouts, validate(ProgramUpdateSchema), admin.updatePro
 
 router.post("/announcements", partners, validate(AnnouncementSchema), admin.announce);
 
-// Registration applications (sent from panditji.nityasamagri.in/register)
+// Registration applications (sent from panditjins.in/register)
 router.get("/applications", partners, validate(ApplicationListQuerySchema, "query"), admin.listApplications);
 router.get("/applications/:applicationId", partners, application, admin.getApplication);
 router.post("/applications/:applicationId/approve", partners, application, validate(ApplicationApproveSchema), admin.approveApplication);

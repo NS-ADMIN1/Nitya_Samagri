@@ -3,7 +3,7 @@
 // apps/admin/app/pandit-applications/page.tsx
 //
 // Pandit partners → Applications: Pandits who registered on
-// panditji.nityasamagri.in/register. Review one, then Approve (creates the
+// panditjins.in/register. Review one, then Approve (creates the
 // Pandit with a Pandit ID and rate) or Decline (with a reason they will see).
 // Opens on "Waiting". Filtering, search and paging are done by the API
 // (lib/panditApplications.ts). Needs the partners.manage permission.
@@ -35,7 +35,7 @@ const EMPTY: Record<TabId, string> = {
   pending: "No applications waiting. New ones appear here as Pandits register.",
   approved: "No approved applications yet",
   declined: "No declined applications",
-  all: "No applications yet. Pandits register at panditji.nityasamagri.in/register.",
+  all: "No applications yet. Pandits register at panditjins.in/register.",
 };
 
 export default function PanditApplicationsPage() {

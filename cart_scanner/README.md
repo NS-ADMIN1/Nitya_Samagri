@@ -186,7 +186,7 @@ blue/green flips and rollbacks on its own.
    ```bash
    sudo certbot certonly --standalone --expand \
      -d nityasamagri.in -d www.nityasamagri.in -d adminns.in -d api.adminns.in \
-     -d panditji.nityasamagri.in -d listscanner.nityasamagri.in \
+     -d panditjins.in -d www.panditjins.in -d listscanner.nityasamagri.in \
      --pre-hook  "docker stop nityasamagri_nginx" \
      --post-hook "docker start nityasamagri_nginx"
    ```

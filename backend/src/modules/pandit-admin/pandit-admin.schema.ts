@@ -113,7 +113,7 @@ export const AnnouncementSchema = z.object({
     .optional(),
 });
 
-// ── Registration applications (from panditji.nityasamagri.in/register) ──
+// ── Registration applications (from panditjins.in/register) ──
 
 export const ApplicationIdParamSchema = z.object({ applicationId: objectId() });
 

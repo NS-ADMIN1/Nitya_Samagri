@@ -1,7 +1,7 @@
 // src/database/models/PanditApplication.ts
 //
 // A Pandit's application to join the partner programme, sent from the
-// registration form on the Pandit Dashboard (panditji.nityasamagri.in/register).
+// registration form on the Pandit Dashboard (panditjins.in/register).
 //
 // It is NOT an account. Nothing here can sign in. When the team approves it,
 // modules/pandit-admin/applications.service.ts creates the real Pandit

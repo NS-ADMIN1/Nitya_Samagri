@@ -36,7 +36,7 @@ WEB_URL="${WEB_URL:-https://nityasamagri.in}"
 ADMIN_URL="${ADMIN_URL:-https://adminns.in}"
 CHATBOT_HEALTH_URL="${CHATBOT_HEALTH_URL:-https://chat.nityasamagri.in/health}"
 # /login, not / — the portal's / is only a redirect to /login.
-PANDITJI_URL="${PANDITJI_URL:-https://panditji.nityasamagri.in/login}"
+PANDITJI_URL="${PANDITJI_URL:-https://panditjins.in/login}"
 LIST_SCANNER_HEALTH_URL="${LIST_SCANNER_HEALTH_URL:-https://listscanner.nityasamagri.in/health}"
 
 FAILED=0

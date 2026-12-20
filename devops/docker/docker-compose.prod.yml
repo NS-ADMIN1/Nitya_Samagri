@@ -98,7 +98,7 @@ services:
     image: docker.io/nsadmin1/admin:latest
     container_name: nityasamagri_admin_green
 
-  # ── Pandit Partner Portal (panditji.nityasamagri.in) — ONE container ──────────
+  # ── Pandit Partner Portal (panditjins.in) — ONE container ──────────
   # Its own image (nsadmin1/panditji), and deliberately NOT a blue/green pair:
   # the shared .active_color file is flipped for api/web/admin by
   # deploy-scheduled.yml and rollback.yml, and if panditji followed it, a

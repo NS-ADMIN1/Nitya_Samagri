@@ -110,7 +110,7 @@ export default function ApplicationPanel({ summary, onClose }: ApplicationPanelP
               Approved · Pandit ID {approved.pandit.panditCode}
             </span>
             <span className="text-navy">
-              {approved.pandit.name} can sign in now at panditji.nityasamagri.in with {showPhone(a.phone)}.
+              {approved.pandit.name} can sign in now at panditjins.in with {showPhone(a.phone)}.
               {approved.pandit.commissionRate !== undefined && ` Commission rate: ${approved.pandit.commissionRate}%.`}
             </span>
           </div>

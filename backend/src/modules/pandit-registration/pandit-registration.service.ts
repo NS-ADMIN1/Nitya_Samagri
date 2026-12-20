@@ -1,6 +1,6 @@
 // src/modules/pandit-registration/pandit-registration.service.ts
 //
-// The public Pandit registration form (panditji.nityasamagri.in/register).
+// The public Pandit registration form (panditjins.in/register).
 //
 //   1. The Pandit proves their mobile number with a Firebase OTP in the
 //      browser; POST /pandit-applications/check says whether that number can

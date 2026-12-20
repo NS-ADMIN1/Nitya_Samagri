@@ -209,7 +209,7 @@ The IAM user behind `AWS_ACCESS_KEY_ID` only needs `s3:PutObject` on this bucket
 
 ### Pandit registration (`/pandit-applications`)
 
-New Pandits apply from the Pandit Dashboard (`panditji.nityasamagri.in/register`).
+New Pandits apply from the Pandit Dashboard (`panditjins.in/register`).
 An application is **not** an account: nobody can sign in with it until the
 team approves it. Public routes, no sign-in — the Firebase phone-OTP token sent
 with each call proves the mobile number (Indian numbers only).

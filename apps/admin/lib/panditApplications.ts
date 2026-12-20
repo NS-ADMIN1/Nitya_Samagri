@@ -1,6 +1,6 @@
 // apps/admin/lib/panditApplications.ts
 //
-// Pandit registration applications sent from panditji.nityasamagri.in/register,
+// Pandit registration applications sent from panditjins.in/register,
 // for the Pandit partners → Applications page. Needs the partners.manage
 // permission (the Super Admin has it; give it to others on Team & roles).
 //

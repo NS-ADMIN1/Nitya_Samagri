@@ -1,12 +1,12 @@
 name: 🙏 Deploy Pandit Portal
 
-# Pandit Partner Portal (apps/panditji_DashBoard) → https://panditji.nityasamagri.in
+# Pandit Partner Portal (apps/panditji_DashBoard) → https://panditjins.in
 # Own Docker image (nsadmin1/panditji) and ONE container on the server
 # (`panditji` in devops/docker/docker-compose.prod.yml — not blue/green, see
 # the note there). Same build pattern as frontend.yml.
 #
 # Before the first deploy (one-off, on the server / in DNS / in Firebase):
-#   DNS A record for panditji.nityasamagri.in, the SSL certificate expanded
+#   DNS A record for panditjins.in, the SSL certificate expanded
 #   to include it, the Firebase authorized domain, and the backend's
 #   ALLOWED_ORIGINS — see apps/panditji_DashBoard/README.md → Known gaps.
 
@@ -37,7 +37,7 @@ env:
   REGISTRY:     docker.io
   IMAGE_NAME:   nsadmin1/panditji
   NODE_VERSION: "20"
-  APP_URL:      https://panditji.nityasamagri.in
+  APP_URL:      https://panditjins.in
   API_URL:      https://api.adminns.in/api/v1
   STORE_URL:    https://nityasamagri.in
 
@@ -120,7 +120,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment:
       name: production
-      url: https://panditji.nityasamagri.in
+      url: https://panditjins.in
 
     steps:
       - uses: actions/checkout@v4
@@ -167,7 +167,7 @@ jobs:
             # One container, replaced in place (a few seconds' blip on this site only).
             dc up -d --no-deps panditji
 
-            # ── 3. Make Nginx serve panditji.nityasamagri.in ──────────────────
+            # ── 3. Make Nginx serve panditjins.in ──────────────────
             if ! docker ps --format '{{.Names}}' | grep -qx "$NGINX"; then
               echo "❌ Nginx ($NGINX) is not running, so no site is reachable."
               echo "   Start it (Actions → Manual · Docker), then re-run this workflow."
@@ -230,14 +230,14 @@ jobs:
                 echo "      So it is DNS, the SSL certificate, or Nginx. Details:"
                 echo ""
                 echo "── Diagnostics: DNS ──"
-                getent hosts panditji.nityasamagri.in \
-                  || echo "   ❌ panditji.nityasamagri.in has no DNS record — add an A record pointing at this server."
+                getent hosts panditjins.in \
+                  || echo "   ❌ panditjins.in has no DNS record — add an A record pointing at this server."
                 echo ""
                 echo "── Diagnostics: what a browser sees (look for certificate errors) ──"
                 curl -sv --max-time 10 -o /dev/null "$SITE/login" 2>&1 \
                   | grep -iE "resolve|connected to|subjectAltName|subject:|certificate|SSL|HTTP/" || true
                 echo "   If it says the name doesn't match the certificate, expand the"
-                echo "   certificate to include panditji.nityasamagri.in (see README)."
+                echo "   certificate to include panditjins.in (see README)."
                 echo ""
                 echo "── Diagnostics: can Nginx reach the portal container? ──"
                 if docker exec "$NGINX" wget -qO- http://panditji:3000/login > /dev/null 2>&1; then

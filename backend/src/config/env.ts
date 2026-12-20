@@ -90,7 +90,7 @@ const EnvSchema = z.object({
   // The storefront a Pandit's QR code and link open (https://nityasamagri.in/r/NSP1042).
   STORE_URL: z.string().url().default("https://nityasamagri.in"),
   // The Pandit Dashboard, for links in emails sent to Pandits.
-  PANDIT_APP_URL: z.string().url().default("https://panditji.nityasamagri.in"),
+  PANDIT_APP_URL: z.string().url().default("https://panditjins.in"),
   // This API's own public address, for links in emails that open an API
   // route directly (a Pandit confirming a new email address).
   API_PUBLIC_URL: z.string().url().default("https://api.adminns.in"),

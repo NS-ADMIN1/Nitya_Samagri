@@ -7,7 +7,7 @@
 //
 // Uses the same Firebase project as the storefront and admin, but its own
 // Identity Platform tenant: "Pandit" (NEXT_PUBLIC_FIREBASE_TENANT_ID).
-// panditji.nityasamagri.in (the portal's live address) must be listed under
+// panditjins.in (the portal's live address) must be listed under
 // Firebase console → Authentication → Settings → Authorized domains, or
 // Firebase refuses to send the SMS.
 
@@ -118,7 +118,7 @@ const OTP_SEND_PROBLEMS: Record<string, OtpSendProblem> = {
   "auth/quota-exceeded": "tooMany",
   "auth/network-request-failed": "network",
   // Set-up problems, fixed in the Firebase console or our config:
-  //   unauthorized-domain — panditji.nityasamagri.in is not under
+  //   unauthorized-domain — panditjins.in is not under
   //     Authentication → Settings → Authorized domains
   //   operation-not-allowed — Phone sign-in is off, or India is not allowed
   //     under SMS region policy

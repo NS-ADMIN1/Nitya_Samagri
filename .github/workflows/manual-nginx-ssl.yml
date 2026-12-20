@@ -37,7 +37,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DOMAINS: "nityasamagri.in adminns.in api.adminns.in panditji.nityasamagri.in"
+  DOMAINS: "nityasamagri.in adminns.in api.adminns.in panditjins.in www.panditjins.in"
 
 jobs:
   nginx:

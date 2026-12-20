@@ -1,7 +1,7 @@
 // src/modules/pandit-admin/applications.service.ts
 //
 // The team's side of Pandit registration: applications sent from
-// panditji.nityasamagri.in/register (modules/pandit-registration).
+// panditjins.in/register (modules/pandit-registration).
 //
 //   • List and open applications (pending / approved / declined).
 //   • Approve: creates the Pandit account with createPandit() — the same code

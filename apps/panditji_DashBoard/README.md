@@ -1,7 +1,7 @@
 # Nitya Samagri — Pandit Partner Portal
 
 A private portal for Pandits who refer customers to Nitya Samagri, live at
-**https://panditji.nityasamagri.in** (not on adminns.in). A Pandit
+**https://panditjins.in** (not on adminns.in). A Pandit
 shares a personal QR code or link; when the families they serve register and
 order, the Pandit earns a commission on every order. The portal shows their
 commission, earnings, payouts, referred customers and orders, and lets them
@@ -44,7 +44,7 @@ Without the Firebase values, only email sign-in works.
 |---|---|
 | `NEXT_PUBLIC_API_URL` | Backend address, e.g. `http://localhost:4000` |
 | `NEXT_PUBLIC_STORE_URL` | Storefront address (default `https://nityasamagri.in`) |
-| `NEXT_PUBLIC_APP_URL` | This portal's own address — live: `https://panditji.nityasamagri.in` |
+| `NEXT_PUBLIC_APP_URL` | This portal's own address — live: `https://panditjins.in` |
 | `NEXT_PUBLIC_FIREBASE_*` | Firebase web config (same values as `apps/admin`) |
 | `NEXT_PUBLIC_FIREBASE_TENANT_ID` | Identity Platform tenant for Pandits: `Pandit-ye501`. Without it, mobile OTP sign-in is turned off |
 
@@ -145,7 +145,7 @@ says why — wrong number, too many tries, no internet, or our set-up — using
 (`lib/i18n.ts`). Set-up and unknown problems end with Firebase's short code,
 e.g. `(unauthorized-domain)`, and the full code is logged to the browser
 console as `[pandit-otp]`. The usual set-up codes: `unauthorized-domain` →
-add `panditji.nityasamagri.in` under Firebase → Authentication → Settings →
+add `panditjins.in` under Firebase → Authentication → Settings →
 Authorized domains; `operation-not-allowed` → Phone sign-in is off or India
 is blocked by the SMS region policy; `billing-not-enabled` → SMS needs the
 Blaze plan.
@@ -240,26 +240,26 @@ which the backend works out in Indian time.
    Pandits, registration applications, rates, bank/UPI checks, payouts,
    announcements. The API they need is ready at `/api/v1/admin/pandits`
    (`backend/src/modules/pandit-admin`), including `/applications`.
-2. **Deploy — one-off steps left.** Live address: **https://panditji.nityasamagri.in**
+2. **Deploy — one-off steps left.** Live address: **https://panditjins.in**
    (not `panditji.adminns.in`). Already in the repo: the workflow
    `.github/workflows/panditji.yml` (image `nsadmin1/panditji`, one container
    `panditji` in `devops/docker/docker-compose.prod.yml`, not blue/green) and
    the Nginx site `devops/nginx/sites/panditji.conf`. Still to do, once:
-   - a DNS **A record** for `panditji.nityasamagri.in` → the Lightsail server's IP;
-   - the **SSL certificate**: add `panditji.nityasamagri.in` to the existing
+   - DNS **A records** for `panditjins.in` and `www.panditjins.in` → the Lightsail server's IP;
+   - the **SSL certificate**: add `panditjins.in` and `www.panditjins.in` to the existing
      `nityasamagri.in` certificate. On the server, `sudo certbot certificates`
      lists its current domains; repeat **all** of them plus the new one:
      ```bash
      sudo certbot certonly --standalone --expand \
        -d nityasamagri.in -d www.nityasamagri.in -d adminns.in -d api.adminns.in \
-       -d panditji.nityasamagri.in \
+       -d panditjins.in -d www.panditjins.in \
        --pre-hook  "docker stop nityasamagri_nginx" \
        --post-hook "docker start nityasamagri_nginx"
      ```
      Nginx stops for under a minute while this runs (all sites). Do it only
      after the first panditji.yml run has passed its Nginx config test;
-   - add `panditji.nityasamagri.in` to Firebase → Authentication → Authorized domains;
-   - add `https://panditji.nityasamagri.in` to the backend's `ALLOWED_ORIGINS`
+   - add `panditjins.in` to Firebase → Authentication → Authorized domains;
+   - add `https://panditjins.in` to the backend's `ALLOWED_ORIGINS`
      on the live server, or the browser blocks every call to `api.adminns.in`.
      (`http://localhost:3002` is already in the backend's default list.)
 3. **Business rules come from the backend** (`PanditProgram` settings, changed

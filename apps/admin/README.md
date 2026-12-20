@@ -174,7 +174,7 @@ All paths are under `/api/v1`.
 
 ## Pandit applications (`/pandit-applications`)
 
-Pandits register at `panditji.nityasamagri.in/register`; their applications
+Pandits register at `panditjins.in/register`; their applications
 land here under **Pandit partners → Applications**, with the number waiting
 shown in the menu (checked every minute).
 

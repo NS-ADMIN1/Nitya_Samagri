@@ -22,9 +22,9 @@ const nextConfig: NextConfig = {
   // ── Env vars ──────────────────────────────────────────────────────────────
   env: {
     NEXT_PUBLIC_APP_NAME: "Nitya Samagri Pandit Portal",
-    // Live address: https://panditji.nityasamagri.in (not panditji.adminns.in).
+    // Live address: https://panditjins.in (not panditji.adminns.in).
     NEXT_PUBLIC_APP_URL:  process.env.NEXT_PUBLIC_APP_URL
-                          || (process.env.NODE_ENV === "production" ? "https://panditji.nityasamagri.in" : "http://localhost:3002"),
+                          || (process.env.NODE_ENV === "production" ? "https://panditjins.in" : "http://localhost:3002"),
     NEXT_PUBLIC_API_URL:  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1",
     // Storefront address used in referral links and the QR code text.
     NEXT_PUBLIC_STORE_URL: process.env.NEXT_PUBLIC_STORE_URL || "https://nityasamagri.in",
